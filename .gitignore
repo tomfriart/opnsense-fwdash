@@ -11,3 +11,5 @@ go/fwdash
 /fwdash
 # macOS folder files
 .DS_Store
+# private development notes (deployment details)
+CLAUDE.md
