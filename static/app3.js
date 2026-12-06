@@ -44,10 +44,10 @@ function confirmBox(anchor, title, text, okLabel, danger = true) {
 R.exposure = () => {
   const list = (S.more.exposure || []).filter((e) => e.enabled);
   const off = (S.more.exposure || []).length - list.length;
-  $('#exposure').innerHTML = list.length ? `<table class="rules"><thead><tr><th>What</th><th>Port</th><th>Goes to</th><th>Allowed from</th><th class="num">Open now</th><th class="num">Blocked · 24 h</th></tr></thead><tbody>
+  $('#exposure').innerHTML = list.length ? `<table class="rules"><thead><tr><th>What</th><th>Port</th><th>Goes to</th><th>Allowed from</th><th class="num">Open now</th><th class="num">Blocked<br>24 h</th></tr></thead><tbody>
     ${list.map((e) => `<tr><td><span class="tag ${e.kind === 'forward' ? 'yel' : 'gry'}">${e.kind === 'forward' ? 'Port forward' : 'WAN rule'}</span> ${esc(e.desc || '(no description)')}<div class="muted small">${esc(e.iface)}</div></td>
       <td class="mono">${esc(e.proto || 'any')}/${esc(e.port || 'any')}</td>
-      <td class="mono">${e.target ? `<button type="button" class="ipl" data-ip="${esc(e.target)}">${esc(e.target)}</button>${e.tport ? ':' + esc(e.tport) : ''}${nameOf(e.target) ? ` <span class="nm">${esc(nameOf(e.target))}</span>` : ''}` : '<span class="muted">this firewall</span>'}</td>
+      <td class="mono">${e.target ? `<button type="button" class="ipl" data-ip="${esc(e.target)}">${esc(e.target)}</button>${e.tport ? ':' + esc(e.tport) : ''}${nameOf(e.target) ? `<div class="nm small">${esc(nameOf(e.target))}</div>` : ''}` : '<span class="muted">this firewall</span>'}</td>
       <td>${esc(e.source)}${e.geo ? `<div class="small" style="color:${e.geo.startsWith('before') ? '#fbbf24' : 'var(--soft)'}">GeoIP: ${esc(e.geo)}</div>` : ''}</td>
       <td class="num mono">${e.kind === 'forward' ? num(e.states) : '<span class="muted" title="OPNsense counts packets for rules">' + num(e.packets) + ' pkts</span>'}</td>
       <td class="num mono">${e.blocked ? `<span style="color:#fb7185">${num(e.blocked)}</span>` : '0'}</td></tr>`).join('')}</tbody></table>
@@ -101,7 +101,7 @@ R.net = () => {
   const pools = (m.pools || []).map((p) => { const pct = p.size ? p.used / p.size * 100 : 0; return `<div class="pool"><span>${esc(p.name)}</span><div class="rbar"><span style="width:${pct.toFixed(1)}%;background:${pct >= 90 ? '#f43f5e' : pct >= 75 ? '#fbbf24' : '#38bdf8'}"></span></div><span class="mono small">${p.used}/${p.size}</span></div>`; }).join('');
   const ifs = (m.ifHealth || []).map((i) => {
     const bad = i.dInErrors + i.dOutErrors > 0;
-    return `<div class="pool"><span>${esc(i.name)}</span><span class="mono small muted">${esc(i.device)}</span><span class="mono small" title="Since boot: ${num(i.inErrors)} in / ${num(i.outErrors)} out errors, ${num(i.drops)} drops">${bad ? `<b style="color:#fb7185">${num(i.dInErrors + i.dOutErrors)} errors</b>` : '0 errors'} · ${num(i.dDrops)} drops <span class="muted">/ ${i.span >= 3500 ? 'h' : Math.max(1, Math.round(i.span / 60)) + ' min'}</span></span></div>`;
+    return `<div class="ifrow"><span>${esc(i.name)} <span class="mono small muted">${esc(i.device)}</span></span><span class="mono small" title="Since boot: ${num(i.inErrors)} in / ${num(i.outErrors)} out errors, ${num(i.drops)} drops">${bad ? `<b style="color:#fb7185">${num(i.dInErrors + i.dOutErrors)} err</b>` : '0 err'} · ${num(i.dDrops)} drops <span class="muted">/ ${i.span >= 3500 ? 'h' : Math.max(1, Math.round(i.span / 60)) + ' min'}</span></span></div>`;
   }).join('');
   const temps = (m.temps || []).map((t) => `<span class="chip" style="cursor:default">${esc(t.name)} · <b class="mono">${t.c.toFixed(1)} °C</b></span>`).join('');
   $('#netHealth').innerHTML = (pools ? `<h2 style="font-size:13px;margin:6px 0">DHCP pools</h2>${pools}` : '') +

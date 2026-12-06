@@ -3,6 +3,10 @@
 A live dashboard for an **OPNsense** firewall. It runs as one Docker container and talks
 **directly to the OPNsense API**: no database server, log shipper or other containers needed.
 
+![fwdash overview](docs/screenshots/overview.png)
+
+<sub>Screenshots use anonymised data: names, addresses and domains are replaced with examples.</sub>
+
 ## What it shows
 
 - **Live firewall log** (pass / block) with filters, and **Suricata threats**
@@ -19,6 +23,19 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **Monthly data use** per device with optional limits
 - **Notifications** to ntfy, Telegram or Discord, with quiet hours and your own alert rules
 - History (1 h / 24 h / 7 d), CSV export, customisable layout, installable as a web app on phones
+
+## Screenshots
+
+| | |
+|---|---|
+| ![World map with GeoIP allow/block](docs/screenshots/map.png) | ![Live firewall log](docs/screenshots/firewall-log.png) |
+| **World map** · click a country to allow or block it | **Live firewall log** · filter by action, interface or text |
+| ![Traffic per device and Suricata threats](docs/screenshots/traffic-threats.png) | ![Who talks to whom](docs/screenshots/flows.png) |
+| **Traffic per device** and **Suricata threats** | **Who talks to whom** · live flows from devices to remote hosts |
+| ![Device details](docs/screenshots/device.png) | ![Exposure, logins and certificates](docs/screenshots/exposure-security.png) |
+| **Device details** · pause internet, live connections | **Exposure**, **logins** and **certificates** |
+| ![Connection quality and OPNsense health](docs/screenshots/health.png) | <img src="docs/screenshots/phone.png" alt="Phone view" width="260"> |
+| **Connection quality** and **OPNsense health** | **Phone** · installable as a home-screen app |
 
 ## Requirements
 
