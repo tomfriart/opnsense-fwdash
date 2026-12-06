@@ -1,0 +1,380 @@
+'use strict';
+// Third batch: exposure, live connections, logins, certificates, custom alert
+// rules, pause internet, CrowdSec unban, GeoIP editing, services, network
+// health, config diff, monthly data, layout. Shares globals with app.js/app2.js.
+
+S.more = { exposure: [], logins: [], certs: [], services: [], ifHealth: [], pools: [], temps: [], paused: {}, customRules: [], limits: {} };
+S.month = null; S.monthData = null;
+
+EXTRA_PARTS.push('exposure', 'security', 'services', 'net', 'month', 'devices');
+Object.assign(EXTRA_EVENTS, {
+  exposure: (v) => { S.more.exposure = v || []; mark('exposure'); },
+  logins: (v) => { S.more.logins = v || []; mark('security'); },
+  certs: (v) => { S.more.certs = v || []; mark('security'); },
+  services: (v) => { S.more.services = v || []; mark('services'); },
+  ifhealth: (v) => { Object.assign(S.more, { ifHealth: v.ifs || [], pools: v.pools || [], temps: v.temps || [] }); mark('net'); },
+  paused: (v) => { S.more.paused = v || {}; mark('devices'); },
+  customRules: (v) => { S.more.customRules = v || []; },
+  limits: (v) => { S.more.limits = v || {}; loadMonth(); },
+});
+const extraState2 = extraState;
+extraState = (s) => { extraState2(s); Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; };
+const extraBoot2 = extraBoot;
+extraBoot = () => { extraBoot2(); loadMonth(); setInterval(loadMonth, 5 * 60000); applyLayout(); };
+
+const daysLeft = (ms) => Math.floor((ms - Date.now()) / 864e5);
+const msg = (el, ok, text) => { el.innerHTML = `<div class="status ${ok ? 'ok' : 'err'}">${esc(text)}</div>`; };
+// a small inline "are you sure" box; resolves true when confirmed
+function confirmBox(anchor, title, text, okLabel, danger = true) {
+  return new Promise((resolve) => {
+    anchor.querySelector('.iconfirm')?.remove();
+    const box = document.createElement('div');
+    box.className = 'iconfirm';
+    box.innerHTML = `<div role="alertdialog" aria-label="${esc(title)}"><h2 style="font-size:15px">${esc(title)}</h2>
+      <p class="small" style="margin:0;color:var(--soft);line-height:1.55">${text}</p>
+      <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn${danger ? ' danger' : ''}" data-ok>${esc(okLabel)}</button></div></div>`;
+    anchor.appendChild(box);
+    box.querySelector('[data-ok]').focus();
+    box.querySelector('[data-x]').onclick = () => { box.remove(); resolve(false); };
+    box.querySelector('[data-ok]').onclick = () => { box.remove(); resolve(true); };
+  });
+}
+
+// --------------- 1. exposure ---------------
+R.exposure = () => {
+  const list = (S.more.exposure || []).filter((e) => e.enabled);
+  const off = (S.more.exposure || []).length - list.length;
+  $('#exposure').innerHTML = list.length ? `<table class="rules"><thead><tr><th>What</th><th>Port</th><th>Goes to</th><th>Allowed from</th><th class="num">Open now</th><th class="num">Blocked · 24 h</th></tr></thead><tbody>
+    ${list.map((e) => `<tr><td><span class="tag ${e.kind === 'forward' ? 'yel' : 'gry'}">${e.kind === 'forward' ? 'Port forward' : 'WAN rule'}</span> ${esc(e.desc || '(no description)')}<div class="muted small">${esc(e.iface)}</div></td>
+      <td class="mono">${esc(e.proto || 'any')}/${esc(e.port || 'any')}</td>
+      <td class="mono">${e.target ? `<button type="button" class="ipl" data-ip="${esc(e.target)}">${esc(e.target)}</button>${e.tport ? ':' + esc(e.tport) : ''}${nameOf(e.target) ? ` <span class="nm">${esc(nameOf(e.target))}</span>` : ''}` : '<span class="muted">this firewall</span>'}</td>
+      <td>${esc(e.source)}${e.geo ? `<div class="small" style="color:${e.geo.startsWith('before') ? '#fbbf24' : 'var(--soft)'}">GeoIP: ${esc(e.geo)}</div>` : ''}</td>
+      <td class="num mono">${e.kind === 'forward' ? num(e.states) : '<span class="muted" title="OPNsense counts packets for rules">' + num(e.packets) + ' pkts</span>'}</td>
+      <td class="num mono">${e.blocked ? `<span style="color:#fb7185">${num(e.blocked)}</span>` : '0'}</td></tr>`).join('')}</tbody></table>
+    <p class="muted small" style="margin:8px 0 0;line-height:1.5">${off ? num(off) + ' disabled forwards and rules are not shown. ' : ''}A forward on an internal interface (LAN, a VPN tunnel) is not reachable from the open internet.</p>`
+    : '<div class="empty">Nothing is exposed: no enabled port forwards or inbound WAN pass rules.</div>';
+};
+
+// --------------- 4 + 5. logins and certificates ---------------
+R.security = () => {
+  const ls = S.more.logins || [];
+  const real = ls.filter((l) => !l.fallback);
+  const fails = real.filter((l) => !l.ok);
+  $('#logins').innerHTML = (fails.length ? `<div class="status err" style="margin-bottom:8px">${num(fails.length)} failed login${fails.length > 1 ? 's' : ''} in the recent log</div>` : '') +
+    (real.length ? `<div class="logins">${real.slice(0, 10).map((l) => `<div class="ev"><span class="mono muted" title="${esc(new Date(l.ts).toLocaleString())}">${ago(l.ts)}</span><span class="k ${l.ok ? 'PASS' : 'BLOCK'}">${l.ok ? 'OK' : 'FAIL'}</span><span>${esc(l.user)} · ${esc(l.service)} · <span class="mono">${esc(l.from)}</span></span></div>`).join('')}</div>`
+      : '<div class="empty">No logins in the recent log.</div>') +
+    (ls.length > real.length ? `<p class="muted small" style="margin:6px 0 0">${num(ls.length - real.length)} TOTP-first attempts that were followed by a normal login are hidden.</p>` : '');
+  const cs = S.more.certs || [];
+  $('#certs').innerHTML = cs.length ? cs.map((c) => {
+    const d = daysLeft(c.expires);
+    const cls = d < 0 ? 'red' : d < 14 ? 'red' : d < 30 ? 'yel' : 'grn';
+    const when = d < 0 ? `expired ${new Date(c.expires).toLocaleDateString()}` : `${d} days left`;
+    return `<div class="cert"><div style="min-width:0;flex:1"><div class="cname" title="${esc(c.cn)}">${esc(c.name)}</div>
+      <div class="muted small">${c.acme ? (c.autoOn ? 'ACME auto-renew' : 'ACME, auto-renew off') : 'manual'}${c.renewOk === false ? ' · <b style="color:#fb7185">last renewal failed</b>' : c.renewOk ? ' · last renewal OK' : ''}${d < -30 ? ' · still referenced somewhere' : ''}</div></div>
+      <span class="tag ${cls}">${when}</span></div>`;
+  }).join('') : '<div class="empty">No certificates in use.</div>';
+};
+
+// --------------- 10. services ---------------
+R.services = () => {
+  const sv = S.more.services || [];
+  const down = sv.filter((s) => !s.running);
+  $('#svcSum').innerHTML = sv.length ? (down.length ? `<span class="tag red">${down.length} stopped</span>` : '<span class="tag grn">all running</span>') : '';
+  $('#services').innerHTML = sv.length ? sv.map((s) => `<div class="svc"><span class="dot" style="background:${s.running ? '#2dd4bf' : '#f43f5e'}"></span>
+      <div style="min-width:0;flex:1"><div style="font-size:13px">${esc(s.desc || s.name)}</div><div class="mono small muted">${esc(s.id)}</div></div>
+      ${s.locked ? '<span class="muted small" title="OPNsense manages this service itself">system</span>' : `<button type="button" class="btn small" data-svc="${esc(s.name)}" data-id="${esc(s.id)}" data-act="${s.running ? 'restart' : 'start'}">${s.running ? 'Restart' : 'Start'}</button>`}</div>`).join('')
+    : '<div class="empty">Loading…</div>';
+};
+$('#services').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-svc]'); if (!b) return;
+  const card = b.closest('.svc');
+  const ok = await confirmBox(card, `${b.dataset.act === 'restart' ? 'Restart' : 'Start'} ${b.dataset.svc}?`, 'This runs on OPNsense right away. A restart briefly interrupts the service (for example DNS for a few seconds when restarting Unbound).', b.dataset.act === 'restart' ? 'Restart' : 'Start', false);
+  if (!ok) return;
+  b.disabled = true; b.textContent = 'Working…';
+  try { await post('/api/service', { name: b.dataset.svc, id: b.dataset.id, action: b.dataset.act }); b.textContent = 'Done'; }
+  catch (err) { b.disabled = false; b.textContent = 'Failed'; card.insertAdjacentHTML('beforeend', `<div class="status err small">${esc(err.message)}</div>`); }
+});
+
+// --------------- 11. network health (in the OPNsense card) ---------------
+R.net = () => {
+  const m = S.more;
+  const pools = (m.pools || []).map((p) => { const pct = p.size ? p.used / p.size * 100 : 0; return `<div class="pool"><span>${esc(p.name)}</span><div class="rbar"><span style="width:${pct.toFixed(1)}%;background:${pct >= 90 ? '#f43f5e' : pct >= 75 ? '#fbbf24' : '#38bdf8'}"></span></div><span class="mono small">${p.used}/${p.size}</span></div>`; }).join('');
+  const ifs = (m.ifHealth || []).map((i) => {
+    const bad = i.dInErrors + i.dOutErrors > 0;
+    return `<div class="pool"><span>${esc(i.name)}</span><span class="mono small muted">${esc(i.device)}</span><span class="mono small" title="Since boot: ${num(i.inErrors)} in / ${num(i.outErrors)} out errors, ${num(i.drops)} drops">${bad ? `<b style="color:#fb7185">${num(i.dInErrors + i.dOutErrors)} errors</b>` : '0 errors'} · ${num(i.dDrops)} drops <span class="muted">/ ${i.span >= 3500 ? 'h' : Math.max(1, Math.round(i.span / 60)) + ' min'}</span></span></div>`;
+  }).join('');
+  const temps = (m.temps || []).map((t) => `<span class="chip" style="cursor:default">${esc(t.name)} · <b class="mono">${t.c.toFixed(1)} °C</b></span>`).join('');
+  $('#netHealth').innerHTML = (pools ? `<h2 style="font-size:13px;margin:6px 0">DHCP pools</h2>${pools}` : '') +
+    (ifs ? `<h2 style="font-size:13px;margin:12px 0 6px">Interfaces · errors and drops, last hour</h2>${ifs}` : '') +
+    (temps ? `<h2 style="font-size:13px;margin:12px 0 6px">Temperature</h2><div class="chips">${temps}</div>` : '');
+};
+
+// --------------- 12. config diff ---------------
+const renderOpn2 = R.opn;
+R.opn = () => {
+  renderOpn2();
+  $('#cfgList').querySelectorAll('.ev').forEach((el, i) => { const c = S.configs[i]; if (c?.id) { el.dataset.cfg = c.id; el.classList.add('clickable'); el.tabIndex = 0; } });
+};
+$('#cfgList').addEventListener('click', (e) => { const el = e.target.closest('[data-cfg]'); if (el) openDiff(el.dataset.cfg); });
+$('#cfgList').addEventListener('keydown', (e) => { const el = e.target.closest('[data-cfg]'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDiff(el.dataset.cfg); } });
+async function openDiff(id) {
+  const c = (S.configs || []).find((x) => x.id === id) || {};
+  openDrawer(`<div class="head"><div><div class="muted small">Configuration change · ${esc(c.ts ? new Date(c.ts).toLocaleString() : '')}</div><h1 style="font-size:18px;overflow-wrap:anywhere">${esc(c.desc || id)}</h1><div class="muted small">by ${esc(c.user || '?')}</div></div>${closeBtn}</div><div class="muted" id="diffWait">Comparing with the previous version… this takes about 10 seconds.</div>`);
+  let d;
+  try { d = await api('/api/config/diff?id=' + encodeURIComponent(id)); } catch (err) { $('#drawerBody').insertAdjacentHTML('beforeend', `<div class="status err">${esc(err.message)}</div>`); return; }
+  const body = d.lines.length ? `<pre class="diff">${d.lines.filter((l) => !/^(---|\+\+\+) /.test(l)).map((l) => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>
+    <p class="muted small" style="margin:0">Green lines were added, red lines removed. Passwords, keys and certificates are hidden.</p>` : `<div class="empty">${esc(d.note || 'No differences.')}</div>`;
+  $('#diffWait')?.remove();
+  $('#drawerBody').insertAdjacentHTML('beforeend', body);
+}
+
+// --------------- 13. monthly data ---------------
+async function loadMonth() {
+  try { S.monthData = await api('/api/monthly' + (S.month ? '?month=' + S.month : '')); mark('month'); } catch (e) { /* retry later */ }
+}
+const shiftMonth = (n) => { const [y, m] = (S.monthData?.month || new Date().toISOString().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; loadMonth(); };
+$('#monthPrev').onclick = () => shiftMonth(-1);
+$('#monthNext').onclick = () => shiftMonth(1);
+R.month = () => {
+  const d = S.monthData;
+  if (!d) return;
+  const [y, m] = d.month.split('-').map(Number);
+  const label = new Date(y, m - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' });
+  const isNow = d.month === new Date().toISOString().slice(0, 7);
+  $('#monthTitle').textContent = 'Data use · ' + label;
+  $('#monthNext').disabled = isNow;
+  const tot = d.rows.reduce((a, r) => a + r.down + r.up, 0);
+  $('#monthSum').textContent = `${fmtBytes(tot)} in total across ${d.rows.length} devices${d.since ? ' · counted since ' + new Date(d.since).toLocaleDateString() : ''}. Limits apply to download + upload and reset on the 1st.`;
+  const limits = S.more.limits || {};
+  $('#monthBody').innerHTML = d.rows.length ? d.rows.map((r) => {
+    const t = r.down + r.up, lim = limits[r.ip] || 0, pct = lim ? t / (lim * 1e9) * 100 : 0;
+    return `<tr><td><button type="button" class="ipl" data-ip="${esc(r.ip)}" style="text-decoration:none">${esc(nameOf(r.ip) || r.name || r.ip)}</button><div class="mono small muted">${esc(r.ip)}</div></td>
+      <td class="num mono">${fmtBytes(r.down)}</td><td class="num mono">${fmtBytes(r.up)}</td><td class="num mono"><b>${fmtBytes(t)}</b></td>
+      <td><div style="display:flex;align-items:center;gap:8px">${lim ? `<div class="rbar" style="flex:1;margin:0;min-width:60px"><span style="width:${Math.min(100, pct).toFixed(1)}%;background:${pct >= 100 ? '#f43f5e' : pct >= 80 ? '#fbbf24' : '#38bdf8'}"></span></div><span class="mono small">${pct.toFixed(0)}% of ${lim} GB</span>` : '<span class="muted small">none</span>'}
+        ${isNow ? `<button type="button" class="linkbtn small" data-limit="${esc(r.ip)}" data-cur="${lim}">${lim ? 'Change' : 'Set'}</button>` : ''}</div></td></tr>`;
+  }).join('') : '<tr><td colspan="5" class="empty">No data for this month.</td></tr>';
+};
+$('#monthBody').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-limit]'); if (!b) return;
+  const cell = b.parentElement;
+  cell.innerHTML = `<form class="limform" style="display:flex;gap:6px;align-items:center"><input type="number" min="0" step="1" value="${b.dataset.cur !== '0' ? b.dataset.cur : ''}" placeholder="GB" style="width:80px;min-height:30px" aria-label="Monthly limit in GB"> GB
+    <button class="btn small" type="submit">Save</button><span class="muted small">0 or empty removes it</span></form>`;
+  const f = cell.querySelector('form'); f.querySelector('input').focus();
+  f.onsubmit = async (ev) => { ev.preventDefault(); try { await post('/api/limit', { ip: b.dataset.limit, gb: +f.querySelector('input').value || 0 }); } catch (err) { cell.insertAdjacentHTML('beforeend', `<div class="status err small">${esc(err.message)}</div>`); } };
+});
+
+// --------------- 8. CrowdSec unban ---------------
+const renderCS2 = R.crowdsec;
+R.crowdsec = () => {
+  renderCS2();
+  const bans = S.crowdsec?.bans || [];
+  $('#crowdsec').querySelectorAll('.th').forEach((el, i) => {
+    const b = bans[i]; if (!b?.id) return;
+    el.insertAdjacentHTML('beforeend', `<button type="button" class="btn small" data-unban="${b.id}" data-ip="${esc(b.ip)}" style="align-self:center">Unban</button>`);
+  });
+};
+$('#crowdsec').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-unban]'); if (!b) return;
+  e.stopPropagation();
+  const ok = await confirmBox(b.closest('.th').parentElement, `Unban ${b.dataset.ip}?`, 'This deletes the CrowdSec decision, so this IP can reach you again until CrowdSec bans it anew. To block it permanently instead, use “Block this IP” in its details.', 'Unban');
+  if (!ok) return;
+  b.disabled = true;
+  try { const r = await post('/api/crowdsec/unban', { id: +b.dataset.unban }); b.textContent = r.ok ? 'Unbanned' : r.result; }
+  catch (err) { b.disabled = false; b.textContent = 'Failed'; }
+});
+
+// --------------- 9. GeoIP allow/block for the selected country (overlay on the map) ---------------
+let geoKey = '';
+const renderMap3 = R.map;
+R.map = () => {
+  renderMap3();
+  const cc = S.cc, bl = S.blocked || {};
+  const usable = cc && bl.mode && (bl.aliases || []).length === 1;
+  const blocked = usable && blockedCC(cc);
+  const key = usable ? `${cc}|${blocked}|${(bl.countries || []).length}` : '';
+  if (key === geoKey) return; // only rebuild when the selection or its status changes, so a open confirmation survives live updates
+  geoKey = key;
+  $('#geoEdit')?.remove();
+  if (!usable) return;
+  const lastAllowed = bl.mode === 'allow' && !blocked && (bl.countries || []).length <= 1;
+  const name = NAME[cc] || cc;
+  $('#map').insertAdjacentHTML('beforeend', `<div class="geoedit geofloat" id="geoEdit" role="region" aria-label="GeoIP for ${esc(name)}">
+    <div style="display:flex;gap:8px;align-items:center"><b>${esc(name)}</b><span class="tag ${blocked ? 'red' : 'grn'}">${blocked ? 'blocked' : 'allowed'}</span>
+      <button type="button" class="iconbtn" id="geoClose" aria-label="Deselect country" style="margin-left:auto;width:28px;height:28px">×</button></div>
+    <div class="small muted" style="margin:4px 0 8px">Inbound traffic from here is ${blocked ? 'blocked' : 'allowed'} by your GeoIP rule.</div>
+    ${lastAllowed ? '<div class="muted small">This is the only allowed country, so it cannot be removed.</div>' : `<button type="button" class="btn${blocked ? '' : ' danger'}" id="geoBtn">${blocked ? 'Allow' : 'Block'} ${esc(name)}</button>`}<div id="geoMsg"></div></div>`);
+  $('#geoClose').onclick = () => { S.cc = ''; mark('log', 'ccChip', 'map'); };
+  const btn = $('#geoBtn');
+  if (btn) btn.onclick = async () => {
+    const ok = await confirmBox($('#geoEdit'), `${blocked ? 'Allow' : 'Block'} inbound traffic from ${name}?`,
+      `This ${bl.mode === 'allow' ? (blocked ? 'adds' : 'removes') : (blocked ? 'removes' : 'adds')} <span class="mono">${esc(cc)}</span> ${bl.mode === 'allow' ? (blocked ? 'to' : 'from') : (blocked ? 'from' : 'to')} the alias <span class="mono">${esc(bl.aliases[0])}</span> on OPNsense and applies it. It affects every rule that uses this alias${bl.rules?.length ? ': ' + esc(bl.rules.join(', ')) : ''}.`,
+      blocked ? 'Allow' : 'Block', !blocked);
+    if (!ok) return;
+    btn.disabled = true;
+    try { await post('/api/geoip', { cc, block: !blocked }); msg($('#geoMsg'), true, 'Saved and applied. The map updates in a moment.'); }
+    catch (err) { btn.disabled = false; msg($('#geoMsg'), false, err.message); }
+  };
+};
+
+// --------------- 2 + 7. device: live connections and pause ---------------
+const renderDevice2 = renderDevice;
+renderDevice = (d, ipd, m) => {
+  renderDevice2(d, ipd, m);
+  const ip = d.ip;
+  const until = S.more.paused?.[ip];
+  const paused = until !== undefined;
+  const html = `<div class="pausebox" id="pauseBox"><h2 style="margin-bottom:6px;font-size:14px">Internet access</h2>
+      ${paused ? `<div class="status err" style="margin-bottom:8px">Paused ${until ? 'until ' + new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'until you resume it'}. The local network still works.</div>
+        <button type="button" class="btn" id="resumeBtn">Resume internet</button>`
+      : `<div class="small muted" style="margin-bottom:8px">Block this device from the internet for a while. It can still reach your local network.</div>
+        <div class="chips">${[[30, '30 min'], [60, '1 hour'], [180, '3 hours'], [0, 'Until I resume']].map(([v, l]) => `<button type="button" class="btn" data-pause="${v}">${l}</button>`).join('')}</div>`}
+      <div id="pauseMsg"></div></div>
+    <div><div class="head" style="margin-bottom:6px"><h2 style="font-size:14px">Live connections</h2><button type="button" class="btn small" id="connBtn">Show</button></div><div id="conns"></div></div>`;
+  $('#drawerBody .actions').insertAdjacentHTML('beforebegin', html);
+  $('#connBtn').onclick = () => loadConns(ip);
+  $('#resumeBtn')?.addEventListener('click', () => doPause(ip, 0, true));
+  $('#pauseBox').querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => doPause(ip, +b.dataset.pause, false); });
+};
+async function doPause(ip, minutes, resume) {
+  const box = $('#pauseBox');
+  try {
+    if (!resume) {
+      const st = await api('/api/pause/setup');
+      if (!st.ready) {
+        const ok = await confirmBox(box, 'Set up pausing on OPNsense?', `The first time, fwdash adds to OPNsense:<br>• alias <span class="mono">fwdash_paused</span> (the paused devices, empty for now)<br>• alias <span class="mono">fwdash_lan_nets</span> (your private networks)<br>• one rule at the top of <b>${esc(st.ifNames.join(', '))}</b>: block traffic from <span class="mono">fwdash_paused</span> to anything outside your private networks<br><br>Applying the rules also applies any other unapplied firewall changes you may have pending in OPNsense. You can delete the rule and aliases any time.`, 'Set up and pause');
+        if (!ok) return;
+        msg($('#pauseMsg'), true, 'Setting up…');
+        await post('/api/pause/setup');
+      }
+    }
+    await post('/api/pause', { ip, minutes, resume });
+    S.more.paused = { ...S.more.paused };
+    if (resume) delete S.more.paused[ip]; else S.more.paused[ip] = minutes ? Date.now() + minutes * 60000 : 0;
+    openIP(ip);
+  } catch (err) { msg($('#pauseMsg'), false, err.message); }
+}
+async function loadConns(ip) {
+  const el = $('#conns');
+  el.innerHTML = '<div class="muted small">Loading…</div>';
+  let d;
+  try { d = await api('/api/conns?ip=' + encodeURIComponent(ip)); } catch (err) { msg(el, false, err.message); return; }
+  $('#connBtn').textContent = 'Refresh';
+  el.innerHTML = d.conns.length ? `<div class="muted small" style="margin-bottom:6px">${num(d.conns.length)} open connections, biggest first. Closing one makes the device reconnect if it still needs it.</div>
+    <table class="mini-t conns">${d.conns.slice(0, 80).map((c) => {
+      const out = c.src === ip, remote = out ? c.dst : c.src, rport = out ? c.dport : c.sport;
+      return `<tr><td><span class="muted small">${out ? '→' : '←'} ${esc(c.proto)}</span> <button type="button" class="ipl" data-ip="${esc(remote)}">${esc(c.host || remote)}</button>${rport ? '<span class="muted">:' + esc(rport) + '</span>' : ''}
+        <div class="muted small">${c.host ? esc(remote) + ' · ' : ''}${c.cc ? esc(c.cc) + ' ' : ''}${esc(c.org || nameOf(remote) || '')} · ${esc(c.state)} · ${esc(c.age)}</div></td>
+        <td class="num mono small">${fmtBytes(c.bytesIn + c.bytesOut)}</td>
+        <td><button type="button" class="btn small" data-kill="${esc(c.id)}" title="Close this connection">Close</button></td></tr>`;
+    }).join('')}</table>` : '<div class="empty">No open connections.</div>';
+  el.querySelectorAll('[data-kill]').forEach((b) => { b.onclick = async () => {
+    b.disabled = true;
+    try { await post('/api/conns/kill', { id: b.dataset.kill }); b.closest('tr').style.opacity = '.35'; b.textContent = 'Closed'; }
+    catch (err) { b.disabled = false; b.textContent = 'Failed'; }
+  }; });
+}
+// paused tag in the devices table
+const renderDevices2 = R.devices;
+R.devices = () => {
+  renderDevices2();
+  const p = S.more.paused || {};
+  $('#devBody').querySelectorAll('tr[data-open-ip]').forEach((tr) => {
+    if (tr.dataset.openIp in p) tr.cells[0].insertAdjacentHTML('beforeend', '<span class="new paused">PAUSED</span>');
+  });
+};
+
+// --------------- 6. custom alert rules ---------------
+document.addEventListener('click', (e) => { if (e.target.id === 'editRules') { e.preventDefault(); openRules(); } });
+async function openRules() {
+  let rules = [];
+  try { rules = (await api('/api/rules/custom')) || []; } catch (e) { /* show empty */ }
+  const row = (r = {}) => `<fieldset class="crule"><legend><input type="checkbox" name="enabled"${r.enabled !== false ? ' checked' : ''} aria-label="Enabled"> <input type="text" name="name" value="${esc(r.name || '')}" placeholder="Rule name, e.g. IoT talks to China" maxlength="80" style="width:min(320px,60vw)"></legend>
+      <input type="hidden" name="id" value="${esc(r.id || '')}">
+      <div class="crgrid">
+        <label>Watch<select name="on"><option value="fw"${r.on !== 'flow' ? ' selected' : ''}>Firewall log</option><option value="flow"${r.on === 'flow' ? ' selected' : ''}>Live device traffic</option></select></label>
+        <label>From (IP or network)<input type="text" name="src" value="${esc(r.src || '')}" placeholder="e.g. 192.168.70.0/24"></label>
+        <label>To (IP or network)<input type="text" name="dst" value="${esc(r.dst || '')}" placeholder="any"></label>
+        <label>Country (remote)<input type="text" name="cc" value="${esc(r.cc || '')}" placeholder="e.g. CN" maxlength="2" style="text-transform:uppercase"></label>
+        <label class="fwonly">Port<input type="number" name="port" min="0" max="65535" value="${r.port || ''}" placeholder="any"></label>
+        <label class="fwonly">Action<select name="action">${['any', 'block', 'pass'].map((x) => `<option${(r.action || 'any') === x ? ' selected' : ''}>${x}</option>`).join('')}</select></label>
+        <label class="fwonly">Interface<input type="text" name="iface" value="${esc(r.iface || '')}" placeholder="e.g. WAN"></label>
+        <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" name="urgent"${r.urgent ? ' checked' : ''}> urgent (ignores quiet hours)</label>
+      </div><button type="button" class="linkbtn small" data-del-rule>Delete this rule</button></fieldset>`;
+  openDrawer(`<div class="head"><h1>My alert rules</h1>${closeBtn}</div>
+    <p class="muted small" style="margin:0;line-height:1.55">A rule sends a notification when traffic matches <b>all</b> its filled-in conditions. <b>Firewall log</b> sees connections of rules that have logging on (all blocks, some passes). <b>Live device traffic</b> sees what devices are talking to right now, without ports. Each rule notifies at most once per 30 minutes.</p>
+    <form id="rForm" class="form"><div id="rList">${rules.map(row).join('')}</div>
+      <div class="actions"><button type="button" class="btn" id="rAdd">Add a rule</button><button type="submit" class="btn" style="background:#0369a1;border-color:#0369a1">Save rules</button></div><div id="rMsg"></div></form>`);
+  const sync = () => $('#rList').querySelectorAll('.crule').forEach((f) => { const fw = f.querySelector('[name=on]').value === 'fw'; f.querySelectorAll('.fwonly').forEach((x) => { x.hidden = !fw; }); });
+  sync();
+  $('#rList').addEventListener('change', sync);
+  $('#rAdd').onclick = () => { $('#rList').insertAdjacentHTML('beforeend', row()); sync(); $('#rList').lastElementChild.querySelector('[name=name]').focus(); };
+  $('#rList').addEventListener('click', (e) => { if (e.target.closest('[data-del-rule]')) e.target.closest('.crule').remove(); });
+  $('#rForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const list = [...$('#rList').querySelectorAll('.crule')].map((f) => {
+      const v = (n) => f.querySelector(`[name=${n}]`);
+      return { id: v('id').value, name: v('name').value, enabled: v('enabled').checked, on: v('on').value, src: v('src').value.trim(), dst: v('dst').value.trim(),
+        cc: v('cc').value.trim().toUpperCase(), port: +v('port').value || 0, action: v('action').value, iface: v('iface').value.trim(), urgent: v('urgent').checked };
+    });
+    try { await post('/api/rules/custom', list); msg($('#rMsg'), true, `Saved ${list.length} rule${list.length === 1 ? '' : 's'}.`); }
+    catch (err) { msg($('#rMsg'), false, err.message); }
+  };
+}
+
+// --------------- 14. layout: show/hide, collapse, reorder ---------------
+const LAYOUT_KEY = 'fwdash.layout';
+function units() {
+  // top-level blocks of the page; each gets a stable id from its first card's label
+  return [...document.querySelector('.page').children].filter((el) => !el.matches('header, footer'))
+    .map((el) => { const cards = el.matches('section') ? [el] : [...el.querySelectorAll(':scope > section')]; el.dataset.unit ||= cards.map((c) => c.getAttribute('aria-label')).join(' + '); return { el, id: el.dataset.unit, cards }; });
+}
+const getLayout = () => { try { return JSON.parse(localStorage.getItem(LAYOUT_KEY)) || {}; } catch (e) { return {}; } };
+function applyLayout() {
+  const L = getLayout(), us = units(), page = document.querySelector('.page'), footer = page.querySelector('footer');
+  const order = (L.order || []).filter((id) => us.some((u) => u.id === id));
+  for (const u of us) if (!order.includes(u.id)) order.splice(us.indexOf(u), 0, u.id); // new sections keep their default spot
+  for (const id of order) page.insertBefore(us.find((u) => u.id === id).el, footer);
+  for (const u of us) for (const c of u.cards) {
+    const label = c.getAttribute('aria-label');
+    c.hidden = (L.hidden || []).includes(label);
+    c.classList.toggle('collapsed', (L.collapsed || []).includes(label));
+    if (c.classList.contains('card') && !c.querySelector(':scope > .head .collapse')) {
+      const head = c.querySelector(':scope > .head');
+      head?.insertAdjacentHTML('beforeend', '<button type="button" class="iconbtn collapse" aria-label="Collapse or expand this section" title="Collapse / expand"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>');
+    }
+  }
+  mark('chart', 'sankey', 'gw');
+}
+function saveLayout(L) { localStorage.setItem(LAYOUT_KEY, JSON.stringify(L)); applyLayout(); }
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.collapse'); if (!b) return;
+  const label = b.closest('section').getAttribute('aria-label'), L = getLayout();
+  const set = new Set(L.collapsed || []); set.has(label) ? set.delete(label) : set.add(label);
+  saveLayout({ ...L, collapsed: [...set] });
+});
+$('#layoutBtn').addEventListener('click', openLayout);
+function openLayout() {
+  const L = getLayout(), us = units();
+  openDrawer(`<div class="head"><h1>Layout</h1>${closeBtn}</div>
+    <p class="muted small" style="margin:0;line-height:1.5">Show, hide and reorder sections. Collapse a section with the arrow in its header. Saved in this browser only.</p>
+    <ol class="layout">${us.map((u, i) => `<li data-id="${esc(u.id)}"><div class="lbtns"><button type="button" class="iconbtn" data-mv="-1" aria-label="Move up"${i ? '' : ' disabled'}>↑</button><button type="button" class="iconbtn" data-mv="1" aria-label="Move down"${i < us.length - 1 ? '' : ' disabled'}>↓</button></div>
+      <div>${u.cards.map((c) => { const l = c.getAttribute('aria-label'); return `<label class="rule"><input type="checkbox" data-card="${esc(l)}"${(L.hidden || []).includes(l) ? '' : ' checked'}> ${esc(l)}</label>`; }).join('')}</div></li>`).join('')}</ol>
+    <div class="actions"><button type="button" class="btn" id="layoutReset">Reset to default</button></div>`);
+  const body = $('#drawerBody');
+  body.onchange = (e) => {
+    const l = e.target.dataset.card; if (!l) return;
+    const cur = getLayout(), set = new Set(cur.hidden || []);
+    e.target.checked ? set.delete(l) : set.add(l);
+    saveLayout({ ...cur, hidden: [...set] });
+  };
+  body.onclick = (e) => {
+    if (e.target.id === 'layoutReset') { localStorage.removeItem(LAYOUT_KEY); location.reload(); return; }
+    const b = e.target.closest('[data-mv]'); if (!b) return;
+    const ids = units().map((u) => u.id), id = b.closest('li').dataset.id, i = ids.indexOf(id), j = i + +b.dataset.mv;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    saveLayout({ ...getLayout(), order: ids });
+    openLayout();
+    $('#drawerBody').querySelector(`li[data-id="${CSS.escape(id)}"] [data-mv="${b.dataset.mv}"]`)?.focus();
+  };
+}

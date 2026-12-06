@@ -1,0 +1,11 @@
+# your settings and secrets
+.env
+docker-compose.yml
+# runtime data
+data/
+*.db
+*.db-*
+*.bak*
+# build output
+go/fwdash
+/fwdash

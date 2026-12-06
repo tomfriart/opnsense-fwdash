@@ -1,0 +1,14 @@
+FROM golang:1-alpine AS build
+WORKDIR /src
+COPY go/go.mod go/go.sum ./
+RUN go mod download
+COPY go/ ./
+RUN go test ./... && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /fwdash .
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /fwdash /fwdash
+COPY static/ /static/
+ENV DATA_DIR=/data STATIC_DIR=/static HTTP_PORT=8080
+EXPOSE 8080
+USER 0
+ENTRYPOINT ["/fwdash"]

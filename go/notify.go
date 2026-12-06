@@ -1,0 +1,418 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type NotifySettings struct {
+	NtfyURL         string          `json:"ntfyUrl"`
+	TgToken         string          `json:"tgToken"`
+	TgChat          string          `json:"tgChat"`
+	DiscordURL      string          `json:"discordUrl"`
+	Rules           map[string]bool `json:"rules"`
+	BwMbps          int             `json:"bwMbps"`
+	BwMinutes       int             `json:"bwMinutes"`
+	WgMinutes       int             `json:"wgMinutes"`
+	QuietFrom       string          `json:"quietFrom"` // "23:00", empty = off
+	QuietTo         string          `json:"quietTo"`
+	QuietOff        bool            `json:"quietOff"` // quiet hours switched off
+	KeepDays        int             `json:"keepDays"` // how long notifications are kept
+	CertDays        int             `json:"certDays"` // warn this many days before a certificate expires
+	SpikeTimes      float64         `json:"spikeTimes"`
+	NewCountryScope string          `json:"newCountryScope"` // "iot" or "all"
+	WeeklyDay       int             `json:"weeklyDay"`       // 0 = Sunday
+	WeeklyHour      int             `json:"weeklyHour"`
+}
+
+func defaultNotify() NotifySettings {
+	return NotifySettings{
+		Rules: map[string]bool{
+			"threat_high": true, "new_device": true, "client_bw": true,
+			"wan_down": true, "block_spike": false, "wg_offline": false,
+			"new_country": true, "config_change": true, "firmware_update": true,
+			"crowdsec_ban": false, "weekly_summary": true,
+			"login_failed": true, "login_success": false, "cert_expiry": true, "service_down": true,
+			"dhcp_pool": true, "data_limit": true, "custom_rule": true,
+		},
+		NewCountryScope: "iot", WeeklyDay: 1, WeeklyHour: 9,
+		BwMbps: 100, BwMinutes: 2, WgMinutes: 30, SpikeTimes: 3,
+		QuietFrom: "23:00", QuietTo: "07:00", KeepDays: 7, CertDays: 14,
+	}
+}
+
+var ruleTitles = map[string]string{
+	"threat_high":     "High-severity threat",
+	"new_device":      "New device joins the network",
+	"client_bw":       "A client goes over the bandwidth limit",
+	"wan_down":        "WAN goes down or packet loss above 5%",
+	"block_spike":     "Spike in blocked connections",
+	"wg_offline":      "WireGuard peer goes offline",
+	"new_country":     "A device talks to a country it never contacted before",
+	"config_change":   "The OPNsense configuration changes",
+	"firmware_update": "An OPNsense update is available",
+	"crowdsec_ban":    "CrowdSec bans an IP",
+	"weekly_summary":  "Weekly summary",
+	"login_failed":    "A login to OPNsense fails",
+	"login_success":   "Someone logs in to OPNsense",
+	"cert_expiry":     "A certificate is about to expire or its renewal failed",
+	"service_down":    "An OPNsense service stops",
+	"dhcp_pool":       "A DHCP pool is almost full (90%)",
+	"data_limit":      "A device reaches 80% or 100% of its monthly data limit",
+	"custom_rule":     "One of your own alert rules matches",
+}
+
+type Notifier struct {
+	st       *Store
+	hub      *Hub
+	mu       sync.Mutex
+	cfg      NotifySettings
+	last     map[string]time.Time // cooldown per key
+	bwSince  map[string]time.Time
+	wanAlarm bool
+}
+
+func NewNotifier(st *Store, hub *Hub) *Notifier {
+	n := &Notifier{st: st, hub: hub, cfg: defaultNotify(), last: map[string]time.Time{}, bwSince: map[string]time.Time{}}
+	if v := st.Setting("notify"); v != "" {
+		cfg := defaultNotify()
+		if json.Unmarshal([]byte(v), &cfg) == nil {
+			// rules added in later versions keep their default
+			for k, on := range defaultNotify().Rules {
+				if _, ok := cfg.Rules[k]; !ok {
+					cfg.Rules[k] = on
+				}
+			}
+			if cfg.KeepDays < 1 || cfg.KeepDays > 365 {
+				cfg.KeepDays = 7
+			}
+			if cfg.CertDays < 1 {
+				cfg.CertDays = 14
+			}
+			n.cfg = cfg
+		}
+	}
+	st.SetNotifKeep(n.cfg.KeepDays)
+	return n
+}
+
+func (n *Notifier) Settings() NotifySettings {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return n.cfg
+}
+
+func (n *Notifier) Save(cfg NotifySettings) error {
+	if cfg.Rules == nil {
+		cfg.Rules = map[string]bool{}
+	}
+	if cfg.BwMbps <= 0 {
+		cfg.BwMbps = 100
+	}
+	if cfg.BwMinutes <= 0 {
+		cfg.BwMinutes = 2
+	}
+	if cfg.WgMinutes <= 0 {
+		cfg.WgMinutes = 30
+	}
+	if cfg.SpikeTimes < 1.5 {
+		cfg.SpikeTimes = 3
+	}
+	if cfg.KeepDays < 1 || cfg.KeepDays > 365 {
+		cfg.KeepDays = 7
+	}
+	if cfg.CertDays < 1 || cfg.CertDays > 365 {
+		cfg.CertDays = 14
+	}
+	if !cfg.QuietOff {
+		for _, v := range []string{cfg.QuietFrom, cfg.QuietTo} {
+			if _, err := time.Parse("15:04", v); err != nil {
+				return fmt.Errorf("quiet hours must be times like 23:00")
+			}
+		}
+	}
+	if cfg.NewCountryScope != "all" {
+		cfg.NewCountryScope = "iot"
+	}
+	if cfg.WeeklyDay < 0 || cfg.WeeklyDay > 6 {
+		cfg.WeeklyDay = 1
+	}
+	if cfg.WeeklyHour < 0 || cfg.WeeklyHour > 23 {
+		cfg.WeeklyHour = 9
+	}
+	if cfg.DiscordURL != "" && !validDiscord(cfg.DiscordURL) {
+		return fmt.Errorf("Discord webhook must look like https://discord.com/api/webhooks/…")
+	}
+	if cfg.NtfyURL != "" {
+		u, err := url.Parse(cfg.NtfyURL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return fmt.Errorf("ntfy URL must be an http(s) URL")
+		}
+	}
+	b, _ := json.Marshal(cfg)
+	if err := n.st.SetSetting("notify", string(b)); err != nil {
+		return err
+	}
+	n.mu.Lock()
+	n.cfg = cfg
+	n.mu.Unlock()
+	n.st.SetNotifKeep(cfg.KeepDays)
+	return nil
+}
+
+func inQuiet(cfg NotifySettings, t time.Time) bool {
+	if cfg.QuietOff {
+		return false
+	}
+	from, err1 := time.Parse("15:04", cfg.QuietFrom)
+	to, err2 := time.Parse("15:04", cfg.QuietTo)
+	if err1 != nil || err2 != nil || cfg.QuietFrom == cfg.QuietTo {
+		return false
+	}
+	m := t.Hour()*60 + t.Minute()
+	f := from.Hour()*60 + from.Minute()
+	e := to.Hour()*60 + to.Minute()
+	if f < e {
+		return m >= f && m < e
+	}
+	return m >= f || m < e
+}
+
+// Fire records and delivers a notification if its rule is on and the
+// same key has not fired within the cooldown.
+func (n *Notifier) Fire(rule, key, title, body string, urgent bool) {
+	n.mu.Lock()
+	cfg := n.cfg
+	if !cfg.Rules[rule] {
+		n.mu.Unlock()
+		return
+	}
+	if t, ok := n.last[key]; ok && time.Since(t) < 30*time.Minute {
+		n.mu.Unlock()
+		return
+	}
+	// the in-memory cooldown is lost on restart: also check what was already sent
+	if n.st.RecentlyNotified(rule, title, body, time.Now().Add(-repeatWindow(rule)).UnixMilli()) {
+		n.last[key] = time.Now()
+		n.mu.Unlock()
+		return
+	}
+	n.last[key] = time.Now()
+	if len(n.last) > 5000 {
+		for k, t := range n.last {
+			if time.Since(t) > time.Hour {
+				delete(n.last, k)
+			}
+		}
+	}
+	n.mu.Unlock()
+
+	nt := Notification{TS: time.Now().UnixMilli(), Kind: rule, Title: title, Body: body}
+	if !inQuiet(cfg, time.Now()) || urgent {
+		nt.Sent = n.deliver(cfg, title, body, urgent)
+	} else {
+		nt.Sent = "quiet hours"
+	}
+	nt.ID = n.st.AddNotification(nt)
+	n.hub.Send("notify", nt)
+}
+
+func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) string {
+	var sent []string
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if cfg.NtfyURL != "" {
+		req, _ := http.NewRequestWithContext(ctx, "POST", cfg.NtfyURL, strings.NewReader(body))
+		req.Header.Set("Title", title)
+		req.Header.Set("Tags", "shield")
+		if urgent {
+			req.Header.Set("Priority", "high")
+		}
+		if resp, err := http.DefaultClient.Do(req); err != nil {
+			log.Printf("ntfy: %v", err)
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode < 300 {
+				sent = append(sent, "ntfy")
+			} else {
+				log.Printf("ntfy: HTTP %d", resp.StatusCode)
+			}
+		}
+	}
+	if cfg.TgToken != "" && cfg.TgChat != "" {
+		payload, _ := json.Marshal(map[string]string{"chat_id": cfg.TgChat, "text": title + "\n" + body})
+		req, _ := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+cfg.TgToken+"/sendMessage", bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := http.DefaultClient.Do(req); err != nil {
+			log.Printf("telegram: request failed")
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode < 300 {
+				sent = append(sent, "Telegram")
+			} else {
+				log.Printf("telegram: HTTP %d", resp.StatusCode)
+			}
+		}
+	}
+	if cfg.DiscordURL != "" {
+		color := 0x38bdf8
+		if urgent {
+			color = 0xf43f5e
+		}
+		if len(body) > 4000 {
+			body = body[:4000] + "…"
+		}
+		payload, _ := json.Marshal(map[string]any{
+			"username": "fwdash",
+			"embeds":   []map[string]any{{"title": title, "description": body, "color": color, "timestamp": time.Now().UTC().Format(time.RFC3339)}},
+			// never ping @everyone or roles from alert text
+			"allowed_mentions": map[string]any{"parse": []string{}},
+		})
+		req, _ := http.NewRequestWithContext(ctx, "POST", cfg.DiscordURL, bytes.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		if resp, err := http.DefaultClient.Do(req); err != nil {
+			log.Printf("discord: request failed") // the URL is a secret: not logged
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode < 300 {
+				sent = append(sent, "Discord")
+			} else {
+				log.Printf("discord: HTTP %d", resp.StatusCode)
+			}
+		}
+	}
+	if len(sent) == 0 {
+		return "not sent"
+	}
+	return strings.Join(sent, " + ")
+}
+
+// Test sends a test message regardless of rules and quiet hours.
+func (n *Notifier) Test() string {
+	return n.deliver(n.Settings(), "fwdash test", "Notifications from fwdash are working.", false)
+}
+
+// ---------- checks called by the collectors ----------
+
+func (a *App) checkBandwidth(talkers []Talker) {
+	cfg := a.notif.Settings()
+	limit := int64(cfg.BwMbps) * 1_000_000
+	now := time.Now()
+	n := a.notif
+	n.mu.Lock()
+	over := map[string]bool{}
+	var fire []Talker
+	for _, t := range talkers {
+		if t.Down+t.Up < limit {
+			continue
+		}
+		over[t.IP] = true
+		since, ok := n.bwSince[t.IP]
+		if !ok {
+			n.bwSince[t.IP] = now
+			continue
+		}
+		if now.Sub(since) >= time.Duration(cfg.BwMinutes)*time.Minute {
+			fire = append(fire, t)
+		}
+	}
+	for ip := range n.bwSince {
+		if !over[ip] {
+			delete(n.bwSince, ip)
+		}
+	}
+	n.mu.Unlock()
+	for _, t := range fire {
+		name := t.Name
+		if name == "" {
+			name = t.IP
+		}
+		n.Fire("client_bw", "bw:"+t.IP, "Bandwidth: "+name,
+			fmt.Sprintf("%s (%s) is using %.0f Mbps down / %.0f Mbps up for over %d min (limit %d)",
+				name, t.IP, float64(t.Down)/1e6, float64(t.Up)/1e6, cfg.BwMinutes, cfg.BwMbps), false)
+	}
+}
+
+func (a *App) checkWAN(gws []Gateway) {
+	bad := ""
+	for _, g := range gws {
+		if !strings.Contains(strings.ToUpper(g.Name), "WAN") || g.Delay < 0 {
+			continue // skip non-WAN and unmonitored gateways
+		}
+		if !g.Online {
+			bad = g.Name + " is down"
+		} else if g.Loss > 5 {
+			bad = fmt.Sprintf("%s has %.0f%% packet loss", g.Name, g.Loss)
+		}
+	}
+	n := a.notif
+	n.mu.Lock()
+	was := n.wanAlarm
+	n.wanAlarm = bad != ""
+	n.mu.Unlock()
+	if bad != "" && !was {
+		n.Fire("wan_down", "wan", "WAN problem", bad, true)
+	}
+}
+
+func (a *App) checkWG(old, cur []WGPeer) {
+	if len(old) == 0 {
+		return
+	}
+	limit := int64(a.notif.Settings().WgMinutes) * 60
+	prev := map[string]WGPeer{}
+	for _, p := range old {
+		prev[p.Tunnel+"/"+p.Name] = p
+	}
+	for _, p := range cur {
+		o, ok := prev[p.Tunnel+"/"+p.Name]
+		if !ok {
+			continue
+		}
+		wasUp := o.HSAge >= 0 && o.HSAge < limit
+		isUp := p.HSAge >= 0 && p.HSAge < limit
+		if wasUp && !isUp {
+			a.notif.Fire("wg_offline", "wg:"+p.Tunnel+"/"+p.Name, "WireGuard peer offline",
+				p.Name+" ("+p.Tunnel+") has had no handshake for "+strconv.FormatInt(limit/60, 10)+" min", false)
+		}
+	}
+}
+
+func (a *App) checkBlockSpike(blocks int64, avg float64) {
+	times := a.notif.Settings().SpikeTimes
+	if avg >= 20 && float64(blocks) > avg*times && blocks > 100 {
+		a.notif.Fire("block_spike", "spike", "Spike in blocked connections",
+			fmt.Sprintf("%d blocks in the last minute (usual: about %.0f)", blocks, avg), false)
+	}
+}
+
+func validDiscord(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" {
+		return false
+	}
+	switch u.Host {
+	case "discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com":
+	default:
+		return false
+	}
+	return strings.HasPrefix(u.Path, "/api/webhooks/")
+}
+
+// repeatWindow is how long an identical notification is not sent again.
+func repeatWindow(rule string) time.Duration {
+	switch rule {
+	case "cert_expiry", "firmware_update", "dhcp_pool":
+		return 24 * time.Hour
+	}
+	return 30 * time.Minute
+}

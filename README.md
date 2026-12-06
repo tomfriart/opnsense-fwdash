@@ -1,0 +1,99 @@
+# fwdash
+
+A live dashboard for an **OPNsense** firewall. It runs as one Docker container and talks
+**directly to the OPNsense API**: no database server, log shipper or other containers needed.
+
+## What it shows
+
+- **Live firewall log** (pass / block) with filters, and **Suricata threats**
+- **World map** of traffic per country, with the countries your GeoIP rule blocks hatched;
+  click a country to allow or block it
+- **Traffic per device** (download / upload), top talkers and a live "who talks to whom" flow chart
+- **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
+  (close one with a click) and **pause internet** per device
+- **Exposure**: port forwards and WAN rules that let traffic in
+- Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
+  DHCP pool usage, temperature, services (with restart), firmware updates, certificate expiry,
+  logins, configuration changes with a diff view
+- **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
+- **Monthly data use** per device with optional limits
+- **Notifications** to ntfy, Telegram or Discord, with quiet hours and your own alert rules
+- History (1 h / 24 h / 7 d), CSV export, customisable layout, installable as a web app on phones
+
+## Requirements
+
+- OPNsense 24.1 or newer (firewall rules made in the new "Rules [new]" editor are visible to the API)
+- Docker with Compose
+- Optional, each enables its own section: Suricata (Intrusion Detection), Kea DHCP, WireGuard,
+  CrowdSec plugin, ACME client plugin, Unbound query logging
+
+## Setup
+
+### 1. API user in OPNsense
+
+System > Access > Users: add a user (for example `fwdash`), give it the privileges below,
+then create an **API key** for it (a key and secret file is downloaded).
+
+Read access used by the dashboard:
+- Diagnostics: Firewall Live View / Log, Traffic, System activity / health, Interface statistics
+- Status: DHCP leases, Gateways, Services
+- Services: Intrusion Detection, Unbound, Kea DHCP
+- VPN: WireGuard, System: Firmware, Configuration history, Certificates
+- (plugins) CrowdSec, ACME client
+
+Needed for the actions (Block IP, pause internet, GeoIP edit, unban, service restart,
+closing connections): Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,
+Services: restart, CrowdSec decisions.
+
+OPNsense has no read-only privilege for aliases and rules, so "Edit" is needed even just to read them.
+Every action that changes the firewall asks for confirmation in the UI first.
+
+Make sure the rules you want to see in the live log have **Log** enabled.
+
+### 2. Run it
+
+```sh
+git clone <this repo> fwdash && cd fwdash
+cp docker-compose.example.yml docker-compose.yml
+# edit docker-compose.yml: OPNSENSE_URL, OPNSENSE_KEY, OPNSENSE_SECRET, TZ
+chmod 600 docker-compose.yml   # it contains your API secret
+docker compose up -d --build
+```
+
+Open `http://<docker-host>:8084`.
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OPNSENSE_URL` | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan` |
+| `OPNSENSE_KEY` / `OPNSENSE_SECRET` | (required) | API key and secret |
+| `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate |
+| `RETENTION_DAYS` | `7` | history kept for log, alerts and traffic (monthly totals: 13 months) |
+| `TZ` | UTC | time zone for quiet hours and reports |
+| `HTTP_PORT` | `8080` | port inside the container |
+
+Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
+
+## Good to know
+
+- **Pause internet** creates, on first use and after you confirm, two aliases
+  (`fwdash_paused`, `fwdash_lan_nets`) and one block rule on your inside interfaces.
+- **Block this IP** adds addresses to an alias `fwdash_blocklist`; create that alias and a
+  WAN block rule that uses it.
+- DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.
+- The WAN speed, WAN-down alert and exposure view look for an interface / gateway named "WAN".
+- The page has no login. Run it on a trusted network only, or put it behind a reverse proxy
+  with authentication.
+- IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
+  World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
+- One container per firewall: each has its own data folder and port.
+
+## Development
+
+```sh
+cd go
+go test ./...      # parsers are tested against anonymised OPNsense API samples in testdata/
+```
+
+Changes in `static/` are live after a browser reload; Go changes need `docker compose up -d --build`.

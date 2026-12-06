@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fwdash</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css?v=10">
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="fwdash">
+<link rel="icon" type="image/png" sizes="32x32" href="icons/icon-32.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="apple-touch-icon" sizes="152x152" href="icons/icon-152.png">
+<link rel="apple-touch-icon" sizes="167x167" href="icons/icon-167.png">
+<link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="application-name" content="fwdash">
+</head>
+<body>
+<div class="page">
+
+<header class="top">
+  <div class="brand">
+    <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg>
+    <h1>fwdash</h1>
+    <span id="conn" class="pill">Connecting…</span>
+  </div>
+  <div class="controls">
+    <div class="seg" role="group" aria-label="Time range" id="ranges">
+      <button type="button" data-range="live" class="on">Live</button>
+      <button type="button" data-range="1h">1 h</button>
+      <button type="button" data-range="24h">24 h</button>
+      <button type="button" data-range="7d">7 d</button>
+    </div>
+    <span id="rangeNote" class="muted small"></span>
+    <button type="button" id="pause" class="btn">Pause live</button>
+    <button type="button" id="exportBtn" class="btn">Export CSV</button>
+    <button type="button" id="layoutBtn" class="btn">Layout</button>
+    <button type="button" id="bell" class="iconbtn" aria-label="Notifications">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+      <span id="bellCount" class="badge" hidden>0</span>
+    </button>
+  </div>
+</header>
+
+<section id="health" class="card strip" aria-label="Firewall health"></section>
+
+<section id="kpis" class="kpis" aria-label="Key figures"></section>
+
+<div class="row">
+  <section class="card grow" aria-label="World map">
+    <div class="head">
+      <h2 id="mapTitle">Traffic by country · last 15 min</h2>
+      <div class="legend">
+        <span><i class="sw grad"></i>Traffic volume</span>
+        <span><i class="sw hatch"></i>Blocked by GeoIP rule</span>
+        <span><i class="dot" style="background:#fb7185"></i>Live block</span>
+        <span><i class="dot" style="background:#fbbf24"></i>Threat source</span>
+      </div>
+    </div>
+    <div id="map" class="map"><div class="muted">Loading map…</div></div>
+  </section>
+  <section class="card side" aria-label="Countries" id="countries"></section>
+</div>
+
+<section class="card" aria-label="Firewall log">
+  <div class="head">
+    <h2>Firewall log</h2>
+    <div class="tools">
+      <div class="seg" role="group" aria-label="Action filter" id="actFilter">
+        <button type="button" data-act="all" class="on">All</button>
+        <button type="button" data-act="block">Block</button>
+        <button type="button" data-act="pass">Pass</button>
+      </div>
+      <label>Interface <select id="ifFilter"><option value="">All</option></select></label>
+      <label>Search <input id="search" type="search" placeholder="IP, port, rule, name…" autocomplete="off"></label>
+      <span id="ccChip"></span>
+    </div>
+  </div>
+  <div class="scroll log-wrap">
+    <table class="log">
+      <thead><tr><th>Time</th><th>Action</th><th>Interface</th><th>Dir</th><th>Proto</th><th>Source</th><th>Destination</th><th>Rule</th></tr></thead>
+      <tbody id="logBody"></tbody>
+    </table>
+  </div>
+  <div id="logFoot" class="muted small"></div>
+</section>
+
+<section class="tops" id="tops" aria-label="Top blocked"></section>
+
+<div class="row">
+  <section class="card grow" aria-label="Traffic per client">
+    <div class="head">
+      <h2 id="chartTitle">Traffic per client · last 15 min</h2>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Direction" id="dirSeg">
+          <button type="button" data-dir="down" class="on">Download</button>
+          <button type="button" data-dir="up">Upload</button>
+        </div>
+        <label>Interface <select id="chartIf"></select></label>
+      </div>
+    </div>
+    <div class="chart" id="chart"></div>
+    <div class="chips" id="chartLegend"></div>
+  </section>
+  <section class="card side" aria-label="Threats">
+    <div class="head">
+      <h2>Threats · Suricata</h2>
+      <div class="tools"><button type="button" id="mutedLink" class="linkbtn small" hidden></button><label class="small"><input type="checkbox" id="showLow"> Show low</label></div>
+    </div>
+    <div id="threatSum" class="muted small"></div>
+    <div id="threats" class="threats"></div>
+  </section>
+</div>
+
+<div class="row">
+  <section class="card grow" aria-label="Firewall rule usage">
+    <div class="head">
+      <h2>Firewall rules · usage</h2>
+      <div class="tools">
+        <div class="seg" role="group" aria-label="Rule filter" id="ruleSeg">
+          <button type="button" data-rf="all" class="on">All</button>
+          <button type="button" data-rf="unused">Never matched</button>
+          <button type="button" data-rf="disabled">Disabled</button>
+        </div>
+      </div>
+    </div>
+    <div id="ruleSum" class="muted small"></div>
+    <div class="scroll rule-wrap">
+      <table class="rules">
+        <thead><tr><th>Rule</th><th>Interface</th><th>Action</th><th class="num">Packets</th><th class="num">Data</th><th class="num">States now</th><th class="num">Evaluated</th></tr></thead>
+        <tbody id="ruleBody"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card side" aria-label="CrowdSec">
+    <div class="head"><h2>CrowdSec</h2><span id="csState" class="muted small"></span></div>
+    <div id="crowdsec"></div>
+  </section>
+</div>
+
+<div class="row">
+  <section class="card grow" aria-label="Devices">
+    <div class="head">
+      <h2 id="devTitle">Devices</h2>
+      <span class="muted small">Names from DHCP or your own · click a device for details or to rename it</span>
+    </div>
+    <div class="scroll dev-wrap">
+      <table class="devs">
+        <thead><tr><th>Device</th><th>IP</th><th>MAC vendor</th><th>Network</th><th>Now</th><th>First seen</th></tr></thead>
+        <tbody id="devBody"></tbody>
+      </table>
+    </div>
+  </section>
+  <section class="card side" aria-label="WireGuard">
+    <div class="head"><h2>WireGuard VPN</h2></div>
+    <div id="wg" class="wg"></div>
+  </section>
+</div>
+
+<div class="row">
+  <section class="card grow" aria-label="Exposed to the internet">
+    <div class="head"><h2>Exposed to the internet</h2><span class="muted small">Port forwards and WAN rules that let traffic in</span></div>
+    <div id="exposure" class="scroll"></div>
+  </section>
+  <section class="card side" aria-label="Security">
+    <div class="head"><h2>Logins to OPNsense</h2></div>
+    <div id="logins"></div>
+    <h2 style="font-size:14px">Certificates</h2>
+    <div id="certs"></div>
+  </section>
+</div>
+
+<div class="row">
+  <section class="card grow" aria-label="Data use this month">
+    <div class="head">
+      <h2 id="monthTitle">Data use this month</h2>
+      <div class="tools">
+        <button type="button" class="btn" id="monthPrev" aria-label="Previous month">‹</button>
+        <button type="button" class="btn" id="monthNext" aria-label="Next month">›</button>
+      </div>
+    </div>
+    <div id="monthSum" class="muted small"></div>
+    <div class="scroll month-wrap"><table class="rules"><thead><tr><th>Device</th><th class="num">Download</th><th class="num">Upload</th><th class="num">Total</th><th>Monthly limit</th></tr></thead><tbody id="monthBody"></tbody></table></div>
+  </section>
+  <section class="card side" aria-label="OPNsense services">
+    <div class="head"><h2>OPNsense services</h2><span id="svcSum" class="muted small"></span></div>
+    <div id="services" class="svc-wrap"></div>
+  </section>
+</div>
+
+<div class="row">
+  <section class="card grow" aria-label="Internet connection quality">
+    <div class="head">
+      <h2>Connection quality</h2>
+      <div class="tools">
+        <label>Gateway <select id="gwSel"></select></label>
+        <div class="seg" role="group" aria-label="Gateway range" id="gwRange">
+          <button type="button" data-r="1h">1 h</button>
+          <button type="button" data-r="24h" class="on">24 h</button>
+          <button type="button" data-r="7d">7 d</button>
+        </div>
+      </div>
+    </div>
+    <div id="gwChart" class="chart gwchart"></div>
+    <div id="gwSum" class="chips"></div>
+  </section>
+  <section class="card side" aria-label="OPNsense status">
+    <div class="head"><h2>OPNsense</h2></div>
+    <div id="opnStatus"></div>
+    <div id="netHealth"></div>
+    <h2 style="font-size:14px">Recent configuration changes <span class="muted small" style="font-weight:400">· click one to see what changed</span></h2>
+    <div id="cfgList" class="cfg"></div>
+  </section>
+</div>
+
+<section class="card" aria-label="Traffic flows">
+  <div class="head">
+    <h2>Who talks to whom · live</h2>
+    <div class="tools">
+      <span class="muted small">LAN client → remote host · band width = current speed</span>
+      <label class="small"><input type="checkbox" id="hideFw"> Hide traffic to OPNsense</label>
+      <label>Client <select id="flowClient"><option value="">All clients</option></select></label>
+    </div>
+  </div>
+  <div class="scroll"><div id="sankey"></div></div>
+</section>
+
+<footer class="muted small">fwdash · data straight from your OPNsense API · IP geolocation by <a href="https://db-ip.com" rel="noopener">DB-IP</a></footer>
+</div>
+
+<div id="tip" class="tip" hidden></div>
+<div id="scrim" class="scrim" hidden></div>
+<aside id="drawer" class="drawer" hidden role="dialog" aria-modal="true" aria-label="Details">
+  <div class="drawer-in" id="drawerBody"></div>
+</aside>
+
+<script src="app.js?v=10"></script>
+<script src="app2.js?v=10"></script>
+<script src="app3.js?v=10"></script>
+</body>
+</html>
