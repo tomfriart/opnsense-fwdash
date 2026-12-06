@@ -18,9 +18,11 @@ Object.assign(EXTRA_EVENTS, {
   customRules: (v) => { S.more.customRules = v || []; },
   limits: (v) => { S.more.limits = v || {}; loadMonth(); },
   wgQuiet: (v) => { S.more.wgQuiet = v || {}; mark('wg'); },
+  watch: (v) => { S.more.watch = v || {}; mark('devices'); },
+  schedules: (v) => { Object.assign(S.more, { schedules: v.schedules || [], schedOn: v.on || {}, schedSkip: v.skip || {} }); mark('devices'); refreshSchedBox(); },
 });
 const extraState2 = extraState;
-extraState = (s) => { extraState2(s); S.zen = s.zenarmor || {}; Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; };
+extraState = (s) => { extraState2(s); S.zen = s.zenarmor || {}; Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {}; };
 const extraBoot2 = extraBoot;
 extraBoot = () => { extraBoot2(); loadMonth(); setInterval(loadMonth, 5 * 60000); applyLayout(); };
 
@@ -239,18 +241,19 @@ renderDevice = (d, ipd, m) => {
   $('#resumeBtn')?.addEventListener('click', () => doPause(ip, 0, true));
   $('#pauseBox').querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => doPause(ip, +b.dataset.pause, false); });
 };
+// first use: create the alias and rule on OPNsense after the user agrees
+async function ensurePauseSetup(box, msgEl, okLabel) {
+  const st = await api('/api/pause/setup');
+  if (st.ready) return true;
+  const ok = await confirmBox(box, 'Set up pausing on OPNsense?', `The first time, fwdash adds to OPNsense:<br>• alias <span class="mono">fwdash_paused</span> (the paused devices, empty for now)<br>• alias <span class="mono">fwdash_lan_nets</span> (your private networks)<br>• one rule at the top of <b>${esc(st.ifNames.join(', '))}</b>: block traffic from <span class="mono">fwdash_paused</span> to anything outside your private networks<br><br>Applying the rules also applies any other unapplied firewall changes you may have pending in OPNsense. You can delete the rule and aliases any time.`, okLabel);
+  if (!ok) return false;
+  msg(msgEl, true, 'Setting up…');
+  await post('/api/pause/setup');
+  return true;
+}
 async function doPause(ip, minutes, resume) {
-  const box = $('#pauseBox');
   try {
-    if (!resume) {
-      const st = await api('/api/pause/setup');
-      if (!st.ready) {
-        const ok = await confirmBox(box, 'Set up pausing on OPNsense?', `The first time, fwdash adds to OPNsense:<br>• alias <span class="mono">fwdash_paused</span> (the paused devices, empty for now)<br>• alias <span class="mono">fwdash_lan_nets</span> (your private networks)<br>• one rule at the top of <b>${esc(st.ifNames.join(', '))}</b>: block traffic from <span class="mono">fwdash_paused</span> to anything outside your private networks<br><br>Applying the rules also applies any other unapplied firewall changes you may have pending in OPNsense. You can delete the rule and aliases any time.`, 'Set up and pause');
-        if (!ok) return;
-        msg($('#pauseMsg'), true, 'Setting up…');
-        await post('/api/pause/setup');
-      }
-    }
+    if (!resume && !(await ensurePauseSetup($('#pauseBox'), $('#pauseMsg'), 'Set up and pause'))) return;
     await post('/api/pause', { ip, minutes, resume });
     S.more.paused = { ...S.more.paused };
     if (resume) delete S.more.paused[ip]; else S.more.paused[ip] = minutes ? Date.now() + minutes * 60000 : 0;
@@ -284,6 +287,9 @@ R.devices = () => {
   const p = S.more.paused || {};
   $('#devBody').querySelectorAll('tr[data-open-ip]').forEach((tr) => {
     if (tr.dataset.openIp in p) tr.cells[0].insertAdjacentHTML('beforeend', '<span class="new paused">PAUSED</span>');
+    else if (tr.dataset.openIp in (S.more.schedOn || {})) tr.cells[0].insertAdjacentHTML('beforeend', `<span class="new paused" title="Paused by a schedule until ${esc(hm(S.more.schedOn[tr.dataset.openIp]))}">SCHEDULED</span>`);
+    const dev = (S.devices || []).find((x) => x.ip === tr.dataset.openIp);
+    if (dev && (S.more.watch || {})[dev.mac]) tr.cells[0].insertAdjacentHTML('beforeend', `<span class="watched" title="Watched: you get a notification when it goes offline or comes back">${BELL_ON}</span>`);
   });
 };
 
@@ -432,3 +438,82 @@ R.zen = () => {
       ${list('Top local hosts', (z.hosts || []).map(host), fmtBytes)}
     </div>`;
 };
+
+// --------------- watched devices and pause schedules ---------------
+const WEEK = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function dayText(days) {
+  const set = new Set(days), order = WEEK.map(([d]) => d);
+  if (set.size === 7) return 'Every day';
+  const key = order.filter((d) => set.has(d)).join(',');
+  if (key === '1,2,3,4,5') return 'Mon–Fri';
+  if (key === '6,0') return 'Weekend';
+  if (key === '1,2,3,4,0') return 'School nights (Sun–Thu)';
+  return WEEK.filter(([d]) => set.has(d)).map(([, l]) => l).join(', ');
+}
+let schedDev = null; // { ip, mac } of the open device drawer
+const renderDevice3 = renderDevice;
+renderDevice = (d, ipd, m) => {
+  renderDevice3(d, ipd, m);
+  const mac = d.device?.mac;
+  schedDev = mac ? { ip: d.ip, mac } : null;
+  if (!mac) return;
+  $('#pauseBox').insertAdjacentHTML('afterend', `<div class="pausebox" id="schedBox"></div>
+    <label class="watchline"><input type="checkbox" id="watchIn"${(S.more.watch || {})[mac] ? ' checked' : ''}> Notify me when this device goes offline or comes back
+      <span class="muted small">noticed after 3 to 20 minutes, when OPNsense forgets the device</span></label><div id="watchMsg"></div>`);
+  $('#watchIn').onchange = async (e) => {
+    const on = e.target.checked;
+    try {
+      await post('/api/watch', { mac, watch: on });
+      S.more.watch = { ...S.more.watch }; if (on) S.more.watch[mac] = true; else delete S.more.watch[mac];
+      msg($('#watchMsg'), true, on ? 'Watching. Check that "A watched device goes offline or comes back" is on in the notification settings.' : 'No longer watched.');
+      mark('devices');
+    } catch (err) { e.target.checked = !on; msg($('#watchMsg'), false, err.message); }
+  };
+  refreshSchedBox();
+};
+function refreshSchedBox() {
+  const box = $('#schedBox'); if (!box || !schedDev) return;
+  const { ip, mac } = schedDev, now = Date.now();
+  const mine = (S.more.schedules || []).filter((s) => s.mac === mac);
+  const onUntil = (S.more.schedOn || {})[ip];
+  const skipping = mine.find((s) => (S.more.schedSkip || {})[s.id] > now);
+  const active = onUntil && mine.length;
+  box.innerHTML = `<h2 style="margin-bottom:6px;font-size:14px">Pause schedule</h2>
+    ${active ? `<div class="status err" style="margin-bottom:8px">Paused by schedule until ${esc(hm(onUntil))}.</div>` : ''}
+    ${skipping ? `<div class="status ok" style="margin-bottom:8px">Internet allowed until ${esc(hm(S.more.schedSkip[skipping.id]))}, then the schedule continues as usual.</div>` : ''}
+    ${mine.length ? mine.map((s) => {
+      const live = (S.more.schedSkip || {})[s.id] > now;
+      return `<div class="schedrow${s.enabled ? '' : ' off'}"><div><b style="font-weight:500">${esc(dayText(s.days))}</b> <span class="mono">${esc(s.from)}–${esc(s.to)}</span>
+        ${s.to < s.from ? '<span class="muted small">(next morning)</span>' : ''}</div>
+        <div class="acts">${active && !live && s.enabled ? `<button type="button" class="btn small" data-skip="${esc(s.id)}">Allow until ${esc(hm(onUntil))}</button>` : ''}
+        ${live ? `<button type="button" class="btn small" data-unskip="${esc(s.id)}">Pause again</button>` : ''}
+        <label class="small"><input type="checkbox" data-en="${esc(s.id)}"${s.enabled ? ' checked' : ''}> on</label>
+        <button type="button" class="linkbtn small" data-del="${esc(s.id)}">Delete</button></div></div>`;
+    }).join('') : '<div class="small muted" style="margin-bottom:8px">No internet for this device at set times, every week. The local network keeps working.</div>'}
+    <form id="schedForm" class="schedform">
+      <div class="chips">${WEEK.map(([d, l]) => `<label class="daychip"><input type="checkbox" name="d" value="${d}"${d >= 1 && d <= 4 || d === 0 ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">From <input type="time" name="from" value="21:00" required> to <input type="time" name="to" value="07:00" required>
+        <button type="submit" class="btn">Add schedule</button></div>
+    </form><div id="schedMsg"></div>`;
+  const send = async (body, okText) => {
+    try { await post('/api/schedules', body); if (okText) msg($('#schedMsg'), true, okText); }
+    catch (err) { msg($('#schedMsg'), false, err.message); }
+  };
+  $('#schedForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target, days = [...f.querySelectorAll('[name=d]:checked')].map((x) => +x.value);
+    if (!days.length) { msg($('#schedMsg'), false, 'Pick at least one day.'); return; }
+    if (f.from.value === f.to.value) { msg($('#schedMsg'), false, 'Start and end must differ.'); return; }
+    try { if (!(await ensurePauseSetup(box, $('#schedMsg'), 'Set up and save'))) return; }
+    catch (err) { msg($('#schedMsg'), false, err.message); return; }
+    send({ mac, ip, days, from: f.from.value, to: f.to.value, enabled: true }, 'Schedule saved.');
+  };
+  box.querySelectorAll('[data-del]').forEach((b) => { b.onclick = () => send({ id: b.dataset.del, delete: true }); });
+  box.querySelectorAll('[data-skip]').forEach((b) => { b.onclick = () => send({ id: b.dataset.skip, skip: true }); });
+  box.querySelectorAll('[data-unskip]').forEach((b) => { b.onclick = () => send({ id: b.dataset.unskip, skip: false }); });
+  box.querySelectorAll('[data-en]').forEach((c) => { c.onchange = () => {
+    const s = mine.find((x) => x.id === c.dataset.en);
+    send({ ...s, enabled: c.checked });
+  }; });
+}

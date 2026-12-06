@@ -14,7 +14,9 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   click a country to allow or block it
 - **Traffic per device** (download / upload), top talkers and a live "who talks to whom" flow chart
 - **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
-  (close one with a click) and **pause internet** per device
+  (close one with a click), **pause internet** per device, now or on a weekly **schedule**
+  (e.g. no internet 21:00–07:00 on school nights), and **watched devices** that notify you
+  when they go offline or come back
 - **Exposure**: port forwards and WAN rules that let traffic in
 - Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
   DHCP pool usage, temperature, services (with restart), firmware updates, certificate expiry,
@@ -99,6 +101,10 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 
 - **Pause internet** creates, on first use and after you confirm, two aliases
   (`fwdash_paused`, `fwdash_lan_nets`) and one block rule on your inside interfaces.
+  Schedules use the same alias; fwdash adds and removes the device at the set times, so it
+  must be running for a schedule to start or end.
+- A watched device counts as offline when it has left the firewall ARP table for 3 minutes.
+  OPNsense keeps an idle device there for up to 20 minutes, so the alert can take that long.
 - **Block this IP** adds addresses to an alias `fwdash_blocklist`; create that alias and a
   WAN block rule that uses it.
 - DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.

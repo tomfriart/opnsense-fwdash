@@ -92,6 +92,8 @@ type App struct {
 	domains     *domainMap
 	crowdsec    CrowdSec
 	zen         Zenarmor
+	watch       watchState
+	schedDirty  bool // the pause alias must be rewritten for schedules
 	more        More
 	ifSnaps     []ifSnap
 	rules       []RuleUse
@@ -589,9 +591,11 @@ func (a *App) pollDevices(ctx context.Context) error {
 	}
 	var arpRaw json.RawMessage
 	present := map[string]bool{}
+	arpOK := false
 	if err := a.opn.Get(ctx, "/api/diagnostics/interface/search_arp", &arpRaw); err == nil {
 		if arp, err := ParseArp(arpRaw); err == nil {
 			leases, present = MergeArp(leases, arp)
+			arpOK = true
 		}
 	} else {
 		log.Printf("arp: %v", err)
@@ -615,6 +619,7 @@ func (a *App) pollDevices(ctx context.Context) error {
 		}
 		a.notif.Fire("new_device", "dev:"+l.MAC, "New device on "+l.Iface, name+" · "+l.IP+" · "+l.Vendor+" · "+l.MAC, false)
 	}
+	a.checkWatch(arpOK, time.Now())
 	return nil
 }
 

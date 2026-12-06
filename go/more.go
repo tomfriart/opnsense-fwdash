@@ -127,22 +127,27 @@ func (a *App) startMore(ctx context.Context) {
 	go a.every(ctx, "services", time.Minute, a.pollServices)
 	go a.every(ctx, "interface health", time.Minute, a.pollIfHealth)
 	go a.every(ctx, "pause expiry", 30*time.Second, a.expirePauses)
+	go a.every(ctx, "pause schedules", 30*time.Second, a.applySchedules)
 	go a.every(ctx, "data limits", 10*time.Minute, a.checkLimits)
 }
 
 // More holds the state for this batch, guarded by a.mu.
 type More struct {
-	Exposure []Exposed          `json:"exposure"`
-	Logins   []Login            `json:"logins"`
-	Certs    []Cert             `json:"certs"`
-	Services []Service          `json:"services"`
-	IfHealth []IfHealth         `json:"ifHealth"`
-	Pools    []Pool             `json:"pools"`
-	Temps    []Temp             `json:"temps"`
-	Paused   map[string]int64   `json:"paused"` // ip -> until (ms), 0 = until resumed
-	Rules    []CustomRule       `json:"customRules"`
-	Limits   map[string]float64 `json:"limits"`  // ip -> GB per month
-	WgQuiet  map[string]bool    `json:"wgQuiet"` // "tunnel/peer" -> no offline alert (phones, laptops)
+	Exposure  []Exposed          `json:"exposure"`
+	Logins    []Login            `json:"logins"`
+	Certs     []Cert             `json:"certs"`
+	Services  []Service          `json:"services"`
+	IfHealth  []IfHealth         `json:"ifHealth"`
+	Pools     []Pool             `json:"pools"`
+	Temps     []Temp             `json:"temps"`
+	Paused    map[string]int64   `json:"paused"` // ip -> until (ms), 0 = until resumed
+	Rules     []CustomRule       `json:"customRules"`
+	Limits    map[string]float64 `json:"limits"`    // ip -> GB per month
+	WgQuiet   map[string]bool    `json:"wgQuiet"`   // "tunnel/peer" -> no offline alert (phones, laptops)
+	Watch     map[string]bool    `json:"watch"`     // mac -> notify when it goes offline / comes back
+	Schedules []PauseSchedule    `json:"schedules"` // pause internet at set times
+	SchedOn   map[string]int64   `json:"schedOn"`   // ip -> end (ms) of the schedule blocking it now
+	SchedSkip map[string]int64   `json:"schedSkip"` // schedule id -> allowed until (ms), "allow until it ends"
 }
 
 func (a *App) loadMore() {
@@ -155,6 +160,19 @@ func (a *App) loadMore() {
 	if m.WgQuiet == nil {
 		m.WgQuiet = map[string]bool{}
 	}
+	json.Unmarshal([]byte(a.st.Setting("watch")), &m.Watch)
+	json.Unmarshal([]byte(a.st.Setting("schedules")), &m.Schedules)
+	json.Unmarshal([]byte(a.st.Setting("schedSkip")), &m.SchedSkip)
+	if m.Watch == nil {
+		m.Watch = map[string]bool{}
+	}
+	if m.SchedSkip == nil {
+		m.SchedSkip = map[string]int64{}
+	}
+	m.SchedOn = map[string]int64{}
+	// after a restart, check the alias once: a schedule may have ended while fwdash was down
+	a.schedDirty = len(m.Schedules) > 0
+	m.Schedules = append([]PauseSchedule{}, m.Schedules...)
 	if m.Paused == nil {
 		m.Paused = map[string]int64{}
 	}
@@ -185,6 +203,10 @@ func (a *App) sendMore(kind string) {
 		v = m.Rules
 	case "wgQuiet":
 		v = m.WgQuiet
+	case "watch":
+		v = m.Watch
+	case "schedules":
+		v = map[string]any{"schedules": m.Schedules, "on": m.SchedOn, "skip": m.SchedSkip}
 	case "limits":
 		v = m.Limits
 	}
@@ -1460,6 +1482,11 @@ func (a *App) syncPauseAlias(ctx context.Context) error {
 	for ip := range a.more.Paused {
 		ips = append(ips, ip)
 	}
+	for ip := range a.more.SchedOn { // paused by a schedule right now
+		if _, dup := a.more.Paused[ip]; !dup {
+			ips = append(ips, ip)
+		}
+	}
 	b, _ := json.Marshal(a.more.Paused)
 	a.mu.RUnlock()
 	if err := a.setAliasContent(ctx, uuid, ips); err != nil {
@@ -1675,6 +1702,8 @@ func (a *App) handleGeoEdit(w http.ResponseWriter, r *http.Request) {
 func (a *App) moreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/conns", a.handleConns)
 	mux.HandleFunc("/api/wg/quiet", a.handleWgQuiet)
+	mux.HandleFunc("/api/watch", a.handleWatch)
+	mux.HandleFunc("/api/schedules", a.handleSchedules)
 	mux.HandleFunc("/api/conns/kill", a.handleKillConn)
 	mux.HandleFunc("/api/service", a.handleService)
 	mux.HandleFunc("/api/config/diff", a.handleConfigDiff)
