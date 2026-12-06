@@ -830,8 +830,10 @@ func (a *App) geoSnapshot() []CountryStat {
 	return out
 }
 
-// Snapshot is everything the page needs on first load.
-func (a *App) Snapshot() map[string]any {
+// SnapshotJSON is everything the page needs on first load. It is encoded while
+// the read lock is held: some maps in it are changed in place by handlers, and
+// encoding them after unlocking can crash the program (concurrent map access).
+func (a *App) SnapshotJSON() ([]byte, error) {
 	geo := a.geoSnapshot()
 	devs := a.deviceList()
 	a.mu.RLock()
@@ -844,7 +846,7 @@ func (a *App) Snapshot() map[string]any {
 	for k, v := range a.streams {
 		streams[k] = v
 	}
-	return map[string]any{
+	return json.Marshal(map[string]any{
 		"fw":         append([]FwEvent(nil), a.fw...),
 		"alerts":     append([]Alert(nil), a.alerts...),
 		"kpi":        a.kpi(),
@@ -867,7 +869,7 @@ func (a *App) Snapshot() map[string]any {
 		"muted":      a.muted,
 		"fwIPs":      a.fwIPs,
 		"dnsClients": a.domains.usingUnbound(),
-	}
+	})
 }
 
 // nameOf must be called with a.mu held.

@@ -238,7 +238,7 @@ func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) 
 			req.Header.Set("Priority", "high")
 		}
 		if resp, err := http.DefaultClient.Do(req); err != nil {
-			log.Printf("ntfy: %v", err)
+			log.Printf("ntfy: request failed") // the topic URL can be a secret: not logged
 		} else {
 			resp.Body.Close()
 			if resp.StatusCode < 300 {
@@ -294,6 +294,16 @@ func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) 
 		return "not sent"
 	}
 	return strings.Join(sent, " + ")
+}
+
+// FireOnce fires at most once for this key, also across restarts (the key is
+// stored), e.g. one data-limit alert per device and month: put the period in the key.
+func (n *Notifier) FireOnce(rule, key, title, body string, urgent bool) {
+	if n.st.Setting("once:"+key) != "" {
+		return
+	}
+	n.st.SetSetting("once:"+key, strconv.FormatInt(time.Now().UnixMilli(), 10))
+	n.Fire(rule, key, title, body, urgent)
 }
 
 // Test sends a test message regardless of rules and quiet hours.

@@ -107,7 +107,16 @@ func (a *App) Routes(static http.Handler) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.Handle("/", static)
 	mux.Handle("/api/live", a.hub)
-	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, a.Snapshot()) })
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		b, err := a.SnapshotJSON()
+		if err != nil {
+			jsonErr(w, 500, err.Error())
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Write(b)
+	})
 	mux.HandleFunc("/api/history", a.handleHistory)
 	mux.HandleFunc("/api/ip", a.handleIP)
 	mux.HandleFunc("/api/block", a.handleBlock)
@@ -522,6 +531,7 @@ func (a *App) handleBlock(w http.ResponseWriter, r *http.Request) {
 		Result string `json:"result"`
 	}
 	body := map[string]any{"alias": map[string]any{"content": strings.Join(content, "\n")}}
+	noteOwnWrite()
 	if err := a.opn.Post(ctx, "/api/firewall/alias/set_item/"+uuid, body, &res); err != nil {
 		jsonErr(w, 502, err.Error())
 		return

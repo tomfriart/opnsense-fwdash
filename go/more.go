@@ -63,6 +63,7 @@ func (a *App) aliasContent(ctx context.Context, uuid string) ([]string, error) {
 // setAliasContent saves the alias and applies alias changes (not the whole filter).
 func (a *App) setAliasContent(ctx context.Context, uuid string, content []string) error {
 	sort.Strings(content)
+	noteOwnWrite()
 	var res struct {
 		Result string `json:"result"`
 	}
@@ -77,6 +78,45 @@ func (a *App) setAliasContent(ctx context.Context, uuid string, content []string
 		return fmt.Errorf("saved, but applying failed: %v", err)
 	}
 	return nil
+}
+
+// ---------- own actions ----------
+
+var ownMu sync.Mutex
+var ownWrites []int64               // times (ms) fwdash itself changed the OPNsense config
+var svcActions = map[string]int64{} // service key -> time (ms) of a start/stop/restart from fwdash
+
+func noteOwnWrite() {
+	ownMu.Lock()
+	defer ownMu.Unlock()
+	ownWrites = append(ownWrites, time.Now().UnixMilli())
+	if len(ownWrites) > 100 {
+		ownWrites = ownWrites[len(ownWrites)-100:]
+	}
+}
+
+// ownChange: a config backup made within a minute after fwdash wrote to OPNsense.
+func ownChange(ts int64) bool {
+	ownMu.Lock()
+	defer ownMu.Unlock()
+	for _, w := range ownWrites {
+		if ts >= w-5000 && ts <= w+60000 {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) markSvcAction(key string) {
+	ownMu.Lock()
+	defer ownMu.Unlock()
+	svcActions[key] = time.Now().UnixMilli()
+}
+
+func (a *App) recentSvcAction(key string) bool {
+	ownMu.Lock()
+	defer ownMu.Unlock()
+	return time.Now().UnixMilli()-svcActions[key] < 3*60*1000
 }
 
 func (a *App) startMore(ctx context.Context) {
@@ -148,8 +188,8 @@ func (a *App) sendMore(kind string) {
 	case "limits":
 		v = m.Limits
 	}
+	a.hub.Send(kind, v) // Send encodes v right away: keep the lock until then
 	a.mu.RUnlock()
-	a.hub.Send(kind, v)
 }
 
 // ---------- 1. exposure: port forwards and open WAN rules ----------
@@ -673,6 +713,9 @@ func (a *App) pollServices(ctx context.Context) error {
 			was[s.Name+"|"+s.ID] = s.Running
 		}
 		for _, s := range list {
+			if a.recentSvcAction(s.Name + "|" + s.ID) {
+				continue // started, stopped or restarted from fwdash a moment ago
+			}
 			if up, ok := was[s.Name+"|"+s.ID]; ok && up && !s.Running {
 				a.notif.Fire("service_down", "svc:"+s.Name+"|"+s.ID, "Service stopped: "+s.Desc, s.Desc+" ("+s.Name+") on OPNsense is no longer running", true)
 			}
@@ -727,6 +770,7 @@ func (a *App) handleService(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
+	a.markSvcAction(req.Name + "|" + req.ID)
 	var res map[string]any
 	if err := a.opn.Post(ctx, path, nil, &res); err != nil {
 		jsonErr(w, 502, err.Error())
@@ -910,7 +954,7 @@ temps:
 	a.sendMore("ifhealth")
 	for _, p := range pools {
 		if p.Size > 0 && float64(p.Used)/float64(p.Size) >= 0.9 {
-			a.notif.Fire("dhcp_pool", "pool:"+p.Name, "DHCP pool almost full: "+p.Name,
+			a.notif.FireOnce("dhcp_pool", "pool:"+p.Name+":"+time.Now().Format("2006-01-02"), "DHCP pool almost full: "+p.Name,
 				fmt.Sprintf("%d of %d addresses in %s (%s) are in use", p.Used, p.Size, p.Name, p.Range), false)
 		}
 	}
@@ -1068,7 +1112,7 @@ func (a *App) checkLimits(ctx context.Context) error {
 		for _, step := range []float64{80, 100} {
 			if pct >= step {
 				// the key includes the month, so each step fires once per month
-				a.notif.Fire("data_limit", fmt.Sprintf("limit:%s:%s:%.0f", ip, month, step), fmt.Sprintf("%s used %.0f%% of its monthly data", name, step),
+				a.notif.FireOnce("data_limit", fmt.Sprintf("limit:%s:%s:%.0f", ip, month, step), fmt.Sprintf("%s used %.0f%% of its monthly data", name, step),
 					fmt.Sprintf("%s (%s) has used %s of its %.0f GB limit this month", name, ip, fmtBytes(used), gb), false)
 			}
 		}
@@ -1341,6 +1385,7 @@ func (a *App) handlePauseSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	aliasMu.Lock()
 	defer aliasMu.Unlock()
+	noteOwnWrite()
 	add := func(name, typ, content, desc string) error {
 		var res struct {
 			Result      string         `json:"result"`
@@ -1508,7 +1553,12 @@ func (a *App) expirePauses(ctx context.Context) error {
 		}
 	}
 	a.mu.Unlock()
-	return a.syncPauseAlias(ctx)
+	if err := a.syncPauseAlias(ctx); err != nil {
+		// keep them listed as paused (they still are, on the firewall) and retry in 30 s
+		a.loadPausedFromStore()
+		return err
+	}
+	return nil
 }
 
 // ---------- 8. CrowdSec unban ----------

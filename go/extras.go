@@ -407,7 +407,7 @@ func (a *App) pollConfig(ctx context.Context) error {
 	}
 	var fresh []ConfigChange
 	for _, c := range list {
-		if c.TS > last {
+		if c.TS > last && !ownChange(c.TS) { // changes fwdash made itself are not news
 			fresh = append(fresh, c)
 		}
 	}

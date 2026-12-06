@@ -10,7 +10,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Store keeps history in SQLite. All writes go through one connection.
+// Store keeps history in SQLite (WAL mode, a few connections).
 type Store struct {
 	db        *sql.DB
 	fwCh      chan FwEvent
@@ -47,11 +47,12 @@ CREATE TABLE IF NOT EXISTS client_daily(day TEXT, ip TEXT, down INTEGER, up INTE
 `
 
 func OpenStore(path string, retention time.Duration) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)")
+	// WAL lets readers work beside the writer; busy_timeout makes writers wait their turn
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(10000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)")
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1)
+	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}

@@ -130,10 +130,12 @@ async function openDiff(id) {
 }
 
 // --------------- 13. monthly data ---------------
+// local month, like the server (toISOString would give the UTC month for the first hours of a month)
+const thisMonth = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; };
 async function loadMonth() {
   try { S.monthData = await api('/api/monthly' + (S.month ? '?month=' + S.month : '')); mark('month'); } catch (e) { /* retry later */ }
 }
-const shiftMonth = (n) => { const [y, m] = (S.monthData?.month || new Date().toISOString().slice(0, 7)).split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; loadMonth(); };
+const shiftMonth = (n) => { const [y, m] = (S.monthData?.month || thisMonth()).split('-').map(Number); const d = new Date(y, m - 1 + n, 1); S.month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; loadMonth(); };
 $('#monthPrev').onclick = () => shiftMonth(-1);
 $('#monthNext').onclick = () => shiftMonth(1);
 R.month = () => {
@@ -141,7 +143,7 @@ R.month = () => {
   if (!d) return;
   const [y, m] = d.month.split('-').map(Number);
   const label = new Date(y, m - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' });
-  const isNow = d.month === new Date().toISOString().slice(0, 7);
+  const isNow = d.month === thisMonth();
   $('#monthTitle').textContent = 'Data use · ' + label;
   $('#monthNext').disabled = isNow;
   const tot = d.rows.reduce((a, r) => a + r.down + r.up, 0);

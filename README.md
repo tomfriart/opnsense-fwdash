@@ -89,6 +89,7 @@ Open `http://<docker-host>:8084`.
 | `RETENTION_DAYS` | `7` | history kept for log, alerts and traffic (monthly totals: 13 months) |
 | `TZ` | UTC | time zone for quiet hours and reports |
 | `HTTP_PORT` | `8080` | port inside the container |
+| `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
 
 Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
 
@@ -102,6 +103,11 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - The WAN speed, WAN-down alert and exposure view look for an interface / gateway named "WAN".
 - The page has no login. Run it on a trusted network only, or put it behind a reverse proxy
   with authentication.
+- Other websites open in your browser cannot use fwdash: requests from another site and requests
+  for an unknown host name (DNS rebinding) are refused. Opening fwdash by a name instead of its IP
+  needs that name in `ALLOWED_HOSTS`.
+- **Pause internet** blocks the device by its IPv4 address. On a network that also hands out IPv6
+  addresses to devices, a paused device could still reach the internet over IPv6.
 - IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
   World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
 - One container per firewall: each has its own data folder and port.

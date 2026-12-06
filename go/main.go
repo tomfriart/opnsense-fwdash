@@ -60,7 +60,7 @@ func main() {
 
 	srv := &http.Server{
 		Addr:              ":" + env("HTTP_PORT", "8080"),
-		Handler:           app.Routes(noCache(http.FileServer(http.Dir(staticDir)))),
+		Handler:           newGuard(app.Routes(noCache(http.FileServer(http.Dir(staticDir)))), os.Getenv("ALLOWED_HOSTS")),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	go func() {

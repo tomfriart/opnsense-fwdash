@@ -111,10 +111,7 @@ func (o *OPN) stream(ctx context.Context, path string, idle time.Duration, fn fu
 			case <-ctx.Done():
 				return
 			case <-alive:
-				if !t.Stop() {
-					<-t.C
-				}
-				t.Reset(idle)
+				t.Reset(idle) // safe since Go 1.23: no stale tick is delivered after Reset
 			case <-t.C:
 				cancel()
 				return
