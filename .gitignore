@@ -9,3 +9,5 @@ data/
 # build output
 go/fwdash
 /fwdash
+# macOS folder files
+.DS_Store

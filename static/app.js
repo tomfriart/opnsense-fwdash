@@ -585,7 +585,7 @@ R.wg = () => {
     return `<div class="wgp"><span class="dot" style="background:${on ? '#2dd4bf' : '#475569'}"></span>
       <div style="min-width:0"><div style="font-size:13px;font-weight:500">${esc(p.name)} <span class="muted" style="font-weight:400">· ${esc(p.tunnel)}</span></div>
       <div class="m">${esc(p.endpoint || 'no endpoint')} · handshake ${secs(p.hsAge)}</div></div>
-      <span class="mono small" style="text-align:right;color:var(--soft)">↓ ${fmtBytes(p.rx)}<br>↑ ${fmtBytes(p.tx)}</span></div>`;
+      <span class="mono small" style="text-align:right;color:var(--soft)">↓ ${fmtBytes(p.rx)}<br>↑ ${fmtBytes(p.tx)}</span>${typeof wgBell === 'function' ? wgBell(p) : ''}</div>`;
   }).join('') : '<div class="empty">No WireGuard peers.</div>';
 };
 

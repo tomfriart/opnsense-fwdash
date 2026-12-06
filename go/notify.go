@@ -380,7 +380,7 @@ func (a *App) checkWG(old, cur []WGPeer) {
 		}
 		wasUp := o.HSAge >= 0 && o.HSAge < limit
 		isUp := p.HSAge >= 0 && p.HSAge < limit
-		if wasUp && !isUp {
+		if wasUp && !isUp && !a.wgQuiet(p.Tunnel, p.Name) {
 			a.notif.Fire("wg_offline", "wg:"+p.Tunnel+"/"+p.Name, "WireGuard peer offline",
 				p.Name+" ("+p.Tunnel+") has had no handshake for "+strconv.FormatInt(limit/60, 10)+" min", false)
 		}

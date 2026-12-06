@@ -16,6 +16,7 @@ Object.assign(EXTRA_EVENTS, {
   paused: (v) => { S.more.paused = v || {}; mark('devices'); },
   customRules: (v) => { S.more.customRules = v || []; },
   limits: (v) => { S.more.limits = v || {}; loadMonth(); },
+  wgQuiet: (v) => { S.more.wgQuiet = v || {}; mark('wg'); },
 });
 const extraState2 = extraState;
 extraState = (s) => { extraState2(s); Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; };
@@ -378,3 +379,22 @@ function openLayout() {
     $('#drawerBody').querySelector(`li[data-id="${CSS.escape(id)}"] [data-mv="${b.dataset.mv}"]`)?.focus();
   };
 }
+
+// --------------- WireGuard: offline alert per peer ---------------
+const BELL_ON = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>';
+const BELL_OFF = '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5"/><path d="M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/><path d="m2 2 20 20"/></svg>';
+function wgBell(p) {
+  const quiet = !!(S.more.wgQuiet || {})[p.tunnel + '/' + p.name];
+  const label = quiet ? `No alert when ${p.name} goes offline. Click to turn it on.` : `Alert when ${p.name} goes offline. Click to turn it off (for phones and laptops).`;
+  return `<button type="button" class="iconbtn wgbell${quiet ? ' off' : ''}" data-wgq="${esc(p.tunnel)}" data-wgn="${esc(p.name)}" aria-pressed="${!quiet}" aria-label="${esc(label)}" title="${esc(label)}">${quiet ? BELL_OFF : BELL_ON}</button>`;
+}
+$('#wg').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-wgq]'); if (!b) return;
+  const key = b.dataset.wgq + '/' + b.dataset.wgn, quiet = !(S.more.wgQuiet || {})[key];
+  b.disabled = true;
+  try {
+    await post('/api/wg/quiet', { tunnel: b.dataset.wgq, name: b.dataset.wgn, quiet });
+    S.more.wgQuiet = { ...S.more.wgQuiet }; if (quiet) S.more.wgQuiet[key] = true; else delete S.more.wgQuiet[key];
+    mark('wg');
+  } catch (err) { b.disabled = false; b.title = err.message; }
+});
