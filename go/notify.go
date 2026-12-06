@@ -314,6 +314,12 @@ func (n *Notifier) Test() string {
 	return n.deliver(n.Settings(), "fwdash test", "Notifications from fwdash are working.", false)
 }
 
+// TestZenarmor sends a sample of the Zenarmor threat alert, urgent like a real one.
+func (n *Notifier) TestZenarmor() string {
+	return n.deliver(n.Settings(), "[TEST] Zenarmor: threat detected",
+		"TEST — Malware/Virus +2, Phishing +1. 2 blocked. Open Zenarmor → Reports → Security to see which device. This is a sample; nothing happened.", true)
+}
+
 // TestThreat sends a sample of the high-severity threat alert, urgent like a
 // real one, so you can see how it looks on your phone. The address is a
 // documentation range (203.0.113.0/24) that never exists on the internet.
