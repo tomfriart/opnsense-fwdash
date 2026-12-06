@@ -271,3 +271,8 @@ table.conns td:first-child .muted{white-space:nowrap;overflow:hidden;text-overfl
 .watchline{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin:4px 0 12px;font-size:13px}
 .watched{display:inline-flex;vertical-align:middle;margin-left:6px;color:#fbbf24}
 .watched svg{width:12px;height:12px}
+
+#bdots{position:absolute;inset:0;pointer-events:none}
+.bdot{position:absolute;border-radius:50%;transform:translate(-50%,-50%);box-sizing:border-box;background:rgba(244,63,94,.75);border:1px solid #fecdd3;box-shadow:0 0 0 2px rgba(11,17,32,.6)}
+.blab{position:absolute;font:600 11px/14px "JetBrains Mono",monospace;color:#fecdd3;background:rgba(11,17,32,.78);padding:0 3px;border-radius:3px;white-space:nowrap}
+.legend .ringdot{background:transparent;border:2px solid #fb7185;box-sizing:border-box}

@@ -183,7 +183,8 @@ R.gw = () => {
     <span class="chip"><i class="sw" style="background:#fb7185"></i>Packet loss · average ${lossAvg.toFixed(2)}%</span>
     <span class="chip"><i class="sw" style="background:#f43f5e;opacity:.4"></i>Down · ${downMin ? '~' + Math.round(downMin) + ' min' : 'never'}</span>`;
 };
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => mark('sankey', 'chart', 'gw'), 200); });
+// app.js uses the same resizeT timer and this listener runs last, so it must redraw everything
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => mark('sankey', 'chart', 'gw', 'pins'), 200); });
 
 // --------------- device details (private IPs) ---------------
 const openIPBasic = openIP;

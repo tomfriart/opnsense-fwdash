@@ -186,7 +186,7 @@ async function loadMap() {
     svg += `<path class="c" data-cc="${cc}" d="${d}" fill="#1e293b"></path>`;
     hatch += `<path class="h" data-cc="${cc}" d="${d}" fill="url(#hatch)" opacity="0"></path>`;
   }
-  svg += '</g>' + hatch + '</g></svg><div id="pins"></div>';
+  svg += '</g>' + hatch + '</g></svg><div id="bdots"></div><div id="pins"></div>';
   const el = $('#map');
   el.innerHTML = svg;
   el.querySelectorAll('#mapC path').forEach((p) => { MAP.paths[p.dataset.cc] = p; });
@@ -235,7 +235,43 @@ R.map = () => {
   R.pins();
 };
 
+// a red dot per country with blocks in the selected range (live: last 15 min),
+// bigger for more blocks, with the number next to it where there is room
+const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'k' : String(n);
+let bdotsKey = '';
+function drawBlockDots() {
+  const el = $('#bdots'), box = $('#map');
+  if (!el || !MAP.ready) return;
+  const rows = geoRows().filter((g) => g.blocks > 0 && MAP.centers[g.cc]).sort((a, b) => b.blocks - a.blocks);
+  const W = box.clientWidth, H = box.clientHeight;
+  const key = [S.range, W, H, typeof ZOOM === 'object' ? [ZOOM.x, ZOOM.y, ZOOM.k].join() : '', rows.map((g) => g.cc + g.blocks).join()].join('|');
+  if (key === bdotsKey) return;
+  bdotsKey = key;
+  const max = rows[0]?.blocks || 1;
+  const dots = [];
+  for (const g of rows) {
+    const pos = mapPos(MAP.centers[g.cc]);
+    if (pos) dots.push({ g, x: pos[0] / 100 * W, y: pos[1] / 100 * H, d: 6 + 12 * Math.sqrt(g.blocks / max) });
+  }
+  let html = dots.map((o) => `<span class="bdot" style="left:${o.x.toFixed(1)}px;top:${o.y.toFixed(1)}px;width:${o.d.toFixed(1)}px;height:${o.d.toFixed(1)}px"></span>`).join('');
+  // labels, biggest first: right of the dot, else left; skipped when it would cover a dot or another label
+  const boxes = dots.map((o) => [o.x - o.d / 2, o.y - o.d / 2, o.d, o.d]);
+  const hit = (b, skip) => boxes.some((c, i) => i !== skip && b[0] < c[0] + c[2] && b[0] + b[2] > c[0] && b[1] < c[1] + c[3] && b[1] + b[3] > c[1]);
+  dots.forEach((o, i) => {
+    const t = compact(o.g.blocks), w = t.length * 6.6 + 6, h = 14;
+    for (const lx of [o.x + o.d / 2 + 2, o.x - o.d / 2 - 2 - w]) {
+      const b = [lx, o.y - h / 2, w, h];
+      if (lx < 0 || lx + w > W || hit(b, i)) continue;
+      boxes.push(b);
+      html += `<span class="blab" style="left:${lx.toFixed(1)}px;top:${b[1].toFixed(1)}px">${t}</span>`;
+      break;
+    }
+  });
+  el.innerHTML = html;
+}
+
 R.pins = () => {
+  drawBlockDots();
   const el = $('#pins');
   if (!el) return;
   const now = Date.now();
@@ -565,7 +601,7 @@ R.sankey = () => {
 };
 $('#flowClient').addEventListener('change', (e) => { S.flowClient = e.target.value; mark('sankey'); });
 let resizeT;
-window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => mark('sankey', 'chart'), 200); });
+window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(() => mark('sankey', 'chart', 'pins'), 200); });
 
 // --------------- devices / wg ---------------
 R.devices = () => {
