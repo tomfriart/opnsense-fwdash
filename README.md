@@ -114,3 +114,8 @@ go test ./...      # parsers are tested against anonymised OPNsense API samples 
 ```
 
 Changes in `static/` are live after a browser reload; Go changes need `docker compose up -d --build`.
+
+## License
+
+[MIT](LICENSE). Bundled data keeps its own licence: IP geolocation by DB-IP (CC BY 4.0, downloaded at runtime)
+and the world map from world-atlas (ISC, Natural Earth data).
