@@ -235,13 +235,17 @@ R.map = () => {
   R.pins();
 };
 
-// a red dot per country with blocks in the selected range (live: last 15 min),
-// bigger for more blocks, with the number next to it where there is room
+// history views (1 h / 24 h / 7 d): a red dot per country with blocks, bigger
+// for more blocks, with the number next to it where there is room. The live
+// view keeps only the short flashes of new blocks.
 const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'k' : String(n);
 let bdotsKey = '';
 function drawBlockDots() {
   const el = $('#bdots'), box = $('#map');
   if (!el || !MAP.ready) return;
+  $('#lgBlocks').hidden = live();
+  $('#lgLive').hidden = !live();
+  if (live()) { el.innerHTML = ''; bdotsKey = ''; return; }
   const rows = geoRows().filter((g) => g.blocks > 0 && MAP.centers[g.cc]).sort((a, b) => b.blocks - a.blocks);
   const W = box.clientWidth, H = box.clientHeight;
   const key = [S.range, W, H, typeof ZOOM === 'object' ? [ZOOM.x, ZOOM.y, ZOOM.k].join() : '', rows.map((g) => g.cc + g.blocks).join()].join('|');
