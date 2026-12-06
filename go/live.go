@@ -91,6 +91,7 @@ type App struct {
 	hosts       *hostCache
 	domains     *domainMap
 	crowdsec    CrowdSec
+	zen         Zenarmor
 	more        More
 	ifSnaps     []ifSnap
 	rules       []RuleUse
@@ -136,6 +137,7 @@ func (a *App) Start(ctx context.Context) {
 	go a.every(ctx, "wireguard", 30*time.Second, a.pollWG)
 	go a.every(ctx, "devices", time.Minute, a.pollDevices)
 	go a.every(ctx, "blocked", 5*time.Minute, a.pollBlocked)
+	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
 	go a.ticker(ctx)
 	a.startExtras(ctx)
 	a.startMore(ctx)
@@ -863,6 +865,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"opnsense":   a.opn.base,
 		"more":       a.more,
 		"crowdsec":   a.crowdsec,
+		"zenarmor":   a.zen,
 		"rules":      a.rules,
 		"firmware":   a.firmware,
 		"configs":    a.configs,

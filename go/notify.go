@@ -43,6 +43,7 @@ func defaultNotify() NotifySettings {
 			"crowdsec_ban": false, "weekly_summary": true,
 			"login_failed": true, "login_success": false, "cert_expiry": true, "service_down": true,
 			"dhcp_pool": true, "data_limit": true, "custom_rule": true,
+			"zenarmor_threat": true, "zenarmor_down": true,
 		},
 		NewCountryScope: "iot", WeeklyDay: 1, WeeklyHour: 9,
 		BwMbps: 100, BwMinutes: 2, WgMinutes: 30, SpikeTimes: 3,
@@ -61,6 +62,8 @@ var ruleTitles = map[string]string{
 	"config_change":   "The OPNsense configuration changes",
 	"firmware_update": "An OPNsense update is available",
 	"crowdsec_ban":    "CrowdSec bans an IP",
+	"zenarmor_threat": "Zenarmor detects malware, phishing or similar (not parked or new domains)",
+	"zenarmor_down":   "Zenarmor stops or goes into bypass mode",
 	"weekly_summary":  "Weekly summary",
 	"login_failed":    "A login to OPNsense fails",
 	"login_success":   "Someone logs in to OPNsense",
@@ -309,6 +312,14 @@ func (n *Notifier) FireOnce(rule, key, title, body string, urgent bool) {
 // Test sends a test message regardless of rules and quiet hours.
 func (n *Notifier) Test() string {
 	return n.deliver(n.Settings(), "fwdash test", "Notifications from fwdash are working.", false)
+}
+
+// TestThreat sends a sample of the high-severity threat alert, urgent like a
+// real one, so you can see how it looks on your phone. The address is a
+// documentation range (203.0.113.0/24) that never exists on the internet.
+func (n *Notifier) TestThreat() string {
+	return n.deliver(n.Settings(), "[TEST] High-severity threat",
+		"TEST — ET SCAN Suspicious inbound to MSSQL port 1433 from 203.0.113.66 (XX) to 192.168.1.10. This is a sample; nothing happened.", true)
 }
 
 // ---------- checks called by the collectors ----------

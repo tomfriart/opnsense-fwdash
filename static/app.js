@@ -695,7 +695,7 @@ function renderIP(d, msg) {
 }
 
 // --------------- notifications ---------------
-const NCOLOR = { threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', firmware_update: '#2dd4bf', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
+const NCOLOR = { zenarmor_threat: '#fb7185', zenarmor_down: '#f43f5e', threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', firmware_update: '#2dd4bf', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function noteHTML(n) {
   return `<div class="note"><span class="dot" style="background:${NCOLOR[n.kind] || '#64748b'}"></span><div style="flex:1;min-width:0">
@@ -709,7 +709,7 @@ async function openNotify() {
   let d;
   try { d = await api('/api/notify'); } catch (err) { $('#drawerBody').insertAdjacentHTML('beforeend', `<div class="status err">${esc(err.message)}</div>`); return; }
   const c = d.settings;
-  const order = ['threat_high', 'new_device', 'new_country', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'config_change', 'firmware_update', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
+  const order = ['threat_high', 'new_device', 'new_country', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'config_change', 'firmware_update', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
   openDrawer(`<div class="head"><h1>Notifications</h1>${closeBtn}</div>
     <section><div class="head" style="margin-bottom:8px"><h2 style="font-size:14px">Recent · <span id="nTotal">${num(d.total)}</span> stored</h2>
         <button type="button" class="btn" id="nClear"${d.total ? '' : ' hidden'}>Clear all</button></div>
@@ -726,7 +726,7 @@ async function openNotify() {
       ${order.map((k) => `<label class="rule"><input type="checkbox" name="r_${k}"${c.rules?.[k] ? ' checked' : ''}><span>${esc(d.titles[k])}${k === 'client_bw' ? ` <span class="muted small">(over <input type="number" name="bwMbps" min="1" value="${c.bwMbps}" style="width:70px;min-height:28px"> Mbps for <input type="number" name="bwMinutes" min="1" value="${c.bwMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'wg_offline' ? ` <span class="muted small">(no handshake for <input type="number" name="wgMinutes" min="1" value="${c.wgMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'block_spike' ? ` <span class="muted small">(more than <input type="number" name="spikeTimes" min="1.5" step="0.5" value="${c.spikeTimes}" style="width:56px;min-height:28px">× usual)</span>` : ''}${k === 'cert_expiry' ? ` <span class="muted small">(<input type="number" name="certDays" min="1" max="365" value="${c.certDays || 14}" style="width:64px;min-height:28px"> days before)</span>` : ''}${k === 'custom_rule' ? ` <button type="button" class="linkbtn small" id="editRules">Edit my alert rules</button>` : ''}${k === 'new_country' ? ` <span class="muted small">(<select name="newCountryScope" style="min-height:28px"><option value="iot"${c.newCountryScope !== 'all' ? ' selected' : ''}>IoT network only</option><option value="all"${c.newCountryScope === 'all' ? ' selected' : ''}>all devices</option></select>)</span>` : ''}${k === 'weekly_summary' ? ` <span class="muted small">(every <select name="weeklyDay" style="min-height:28px">${DAYS.map((d, i) => `<option value="${i}"${i === c.weeklyDay ? ' selected' : ''}>${d}</option>`).join('')}</select> at <input type="number" name="weeklyHour" min="0" max="23" value="${c.weeklyHour}" style="width:56px;min-height:28px">:00)</span>` : ''}</span></label>`).join('')}
       <label class="rule"><input type="checkbox" name="quietOn"${c.quietOff ? '' : ' checked'}><span>Quiet hours: don’t push from <input type="time" name="quietFrom" value="${esc(c.quietFrom || '23:00')}" style="min-height:28px;width:112px"> to <input type="time" name="quietTo" value="${esc(c.quietTo || '07:00')}" style="min-height:28px"> <span class="muted small">(they are still listed here; urgent alerts such as WAN down are always pushed)</span></span></label>
       <label style="flex-direction:row;align-items:center;gap:8px">Keep notifications for <input type="number" name="keepDays" min="1" max="365" value="${c.keepDays || 7}" style="width:80px"> days</label>
-      <div class="actions"><button type="submit" class="btn" style="background:#0369a1;border-color:#0369a1">Save</button><button type="button" class="btn" id="nTest">Send test notification</button><button type="button" class="btn" id="nSum">Preview weekly summary</button></div>
+      <div class="actions"><button type="submit" class="btn" style="background:#0369a1;border-color:#0369a1">Save</button><button type="button" class="btn" id="nTest">Send test notification</button><button type="button" class="btn" id="nTestThreat" title="An urgent sample of the high-severity threat alert">Test threat alert</button><button type="button" class="btn" id="nSum">Preview weekly summary</button></div>
       <pre id="sumOut" class="sumout" hidden></pre>
       <div id="nMsg"></div>
     </form>`);
@@ -780,8 +780,9 @@ async function openNotify() {
         $('#nSumSend').onclick = async () => { try { const r = await post('/api/summary?range=7d'); $('#nMsg').innerHTML = r.sent === 'not sent' ? '<div class="status err">Not sent: save an ntfy URL, Telegram details or a Discord webhook first.</div>' : `<div class="status ok">Summary sent via ${esc(r.sent)}.</div>`; } catch (err) { $('#nMsg').innerHTML = `<div class="status err">${esc(err.message)}</div>`; } }; }
     } catch (err) { $('#nMsg').innerHTML = `<div class="status err">${esc(err.message)}</div>`; }
   };
-  $('#nTest').onclick = async () => {
-    try { const r = await post('/api/notify/test'); $('#nMsg').innerHTML = r.sent === 'not sent' ? '<div class="status err">Not sent: save an ntfy URL, Telegram details or a Discord webhook first.</div>' : `<div class="status ok">Sent via ${esc(r.sent)}.</div>`; }
+  $('#nTestThreat').onclick = () => $('#nTest').onclick(null, '?kind=threat');
+  $('#nTest').onclick = async (_e, q = '') => {
+    try { const r = await post('/api/notify/test' + q); $('#nMsg').innerHTML = r.sent === 'not sent' ? '<div class="status err">Not sent: save an ntfy URL, Telegram details or a Discord webhook first.</div>' : `<div class="status ok">Sent via ${esc(r.sent)}.</div>`; }
     catch (err) { $('#nMsg').innerHTML = `<div class="status err">${esc(err.message)}</div>`; }
   };
 }

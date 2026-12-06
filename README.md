@@ -20,6 +20,8 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   DHCP pool usage, temperature, services (with restart), firmware updates, certificate expiry,
   logins, configuration changes with a diff view
 - **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
+- **Zenarmor**: engine health, threats detected / blocked, threat categories, top apps and hosts;
+  alerts for malware or phishing detections and when Zenarmor stops or goes into bypass
 - **Monthly data use** per device with optional limits
 - **Notifications** to ntfy, Telegram or Discord, with quiet hours and your own alert rules
 - History (1 h / 24 h / 7 d), CSV export, customisable layout, installable as a web app on phones
@@ -42,7 +44,7 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - OPNsense 24.1 or newer (firewall rules made in the new "Rules [new]" editor are visible to the API)
 - Docker with Compose
 - Optional, each enables its own section: Suricata (Intrusion Detection), Kea DHCP, WireGuard,
-  CrowdSec plugin, ACME client plugin, Unbound query logging
+  CrowdSec plugin, Zenarmor, ACME client plugin, Unbound query logging
 
 ## Setup
 
@@ -56,7 +58,7 @@ Read access used by the dashboard:
 - Status: DHCP leases, Gateways, Services
 - Services: Intrusion Detection, Unbound, Kea DHCP
 - VPN: WireGuard, System: Firmware, Configuration history, Certificates
-- (plugins) CrowdSec, ACME client
+- (plugins) CrowdSec, Zenarmor, ACME client
 
 Needed for the actions (Block IP, pause internet, GeoIP edit, unban, service restart,
 closing connections): Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,

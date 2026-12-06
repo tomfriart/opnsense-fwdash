@@ -6,8 +6,9 @@
 S.more = { exposure: [], logins: [], certs: [], services: [], ifHealth: [], pools: [], temps: [], paused: {}, customRules: [], limits: {} };
 S.month = null; S.monthData = null;
 
-EXTRA_PARTS.push('exposure', 'security', 'services', 'net', 'month', 'devices');
+EXTRA_PARTS.push('zen', 'exposure', 'security', 'services', 'net', 'month', 'devices');
 Object.assign(EXTRA_EVENTS, {
+  zenarmor: (z) => { S.zen = z || {}; mark('zen'); },
   exposure: (v) => { S.more.exposure = v || []; mark('exposure'); },
   logins: (v) => { S.more.logins = v || []; mark('security'); },
   certs: (v) => { S.more.certs = v || []; mark('security'); },
@@ -19,7 +20,7 @@ Object.assign(EXTRA_EVENTS, {
   wgQuiet: (v) => { S.more.wgQuiet = v || {}; mark('wg'); },
 });
 const extraState2 = extraState;
-extraState = (s) => { extraState2(s); Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; };
+extraState = (s) => { extraState2(s); S.zen = s.zenarmor || {}; Object.assign(S.more, s.more || {}); S.more.paused ||= {}; S.more.limits ||= {}; };
 const extraBoot2 = extraBoot;
 extraBoot = () => { extraBoot2(); loadMonth(); setInterval(loadMonth, 5 * 60000); applyLayout(); };
 
@@ -400,3 +401,34 @@ $('#wg').addEventListener('click', async (e) => {
     mark('wg');
   } catch (err) { b.disabled = false; b.title = err.message; }
 });
+
+// --------------- Zenarmor ---------------
+R.zen = () => {
+  const z = S.zen || {}, el = $('#zenarmor');
+  if (!z.updated) { el.innerHTML = '<div class="empty">Waiting for Zenarmor data…</div>'; return; }
+  if (!z.installed) { $('#zenCard').hidden = true; return; } // plugin not on this firewall
+  const ok = z.engine && !z.bypass;
+  $('#zenState').innerHTML = (ok ? '<span class="tag grn">filtering</span>' : z.bypass ? '<span class="tag red">bypass</span>' : '<span class="tag red">engine stopped</span>')
+    + (z.mode ? ` <span class="tag gry">${esc(z.mode)} mode</span>` : '') + (z.version ? ` <span class="muted small">v${esc(z.version)}</span>` : '');
+  const list = (title, items, fmt, danger) => {
+    const max = Math.max(1, ...items.map((i) => i.n));
+    return `<div><h2 style="font-size:13px;margin:0 0 8px">${title}</h2><div class="bars">${items.length ? items.map((i) => `
+      <div class="tl"><div style="min-width:0"><div class="lab"><span${danger && danger(i.label) ? ' style="color:#fb7185"' : ''}>${esc(i.label)}</span></div>
+      <div class="t"><i style="width:${(i.n / max * 100).toFixed(1)}%"></i></div></div><span class="n">${fmt(i.n)}</span></div>`).join('') : '<div class="empty">Nothing.</div>'}</div></div>`;
+  };
+  const bad = (l) => /malware|virus|phish|botnet|command|spyware|ransom|crypto|exploit|trojan|fraud|compromis|hacking/i.test(l);
+  const host = (i) => ({ ...i, label: nameOf(i.label) ? nameOf(i.label) + ' · ' + i.label : i.label });
+  el.innerHTML = `
+    <div class="zen">
+      <div><div class="mini" style="grid-template-columns:repeat(2,minmax(0,1fr))">
+        <div><span class="muted small">Threats detected</span><b style="color:#fbbf24">${num(z.threats)}</b></div>
+        <div><span class="muted small">Threats blocked</span><b style="color:#fb7185">${num(z.blocked)}</b></div>
+        <div><span class="muted small">Active devices</span><b>${num(z.devices)}</b></div>
+        <div><span class="muted small">Threat intel</span><b style="font-size:15px;padding-top:4px">${z.cti ? '<span style="color:#2dd4bf">online</span> <span class="muted small">' + num(z.ctiMs) + ' ms</span>' : '<span style="color:#fb7185">offline</span>'}</b></div>
+      </div>
+      <p class="muted small" style="margin:10px 0 0;line-height:1.5">Reporting database: ${z.database ? esc(z.dbName || 'running') : '<b style="color:#fb7185">not running</b>'}. Interfaces: ${esc((z.ifaces || []).join(', ') || '—')}.<br>Counts cover the period of the Zenarmor dashboard. Details per device are in OPNsense → Zenarmor → Reports.</p></div>
+      ${list('Threat categories', z.threatCats || [], num, bad)}
+      ${list('Top applications', z.apps || [], fmtBytes)}
+      ${list('Top local hosts', (z.hosts || []).map(host), fmtBytes)}
+    </div>`;
+};
