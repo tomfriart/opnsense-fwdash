@@ -290,7 +290,8 @@ func (a *App) startExtras(ctx context.Context) {
 	go a.every(ctx, "dns queries", 20*time.Second, a.pollDNS)
 	go a.every(ctx, "crowdsec", time.Minute, a.pollCrowdSec)
 	go a.every(ctx, "rule usage", 5*time.Minute, a.pollRules)
-	go a.every(ctx, "firmware", time.Hour, a.pollFirmware)
+	// cheap: reads the result of the last check OPNsense made, it does not start one
+	go a.every(ctx, "firmware", 5*time.Minute, a.pollFirmware)
 	go a.every(ctx, "config", time.Minute, a.pollConfig)
 	go a.every(ctx, "weekly summary", 5*time.Minute, a.checkWeekly)
 }
@@ -375,6 +376,9 @@ func (a *App) pollFirmware(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.firmware = fw
+	if fw.Version != "" { // after an update, show the new version right away
+		a.health.Version = "OPNsense " + fw.Version
+	}
 	a.mu.Unlock()
 	a.hub.Send("firmware", fw)
 	if fw.Status == "update" || fw.Status == "upgrade" {
