@@ -55,10 +55,10 @@ func (a *App) whereFrom(ip string) (text string, tunnel bool) {
 	for _, n := range nets {
 		if n.net.Contains(p) {
 			if strings.HasPrefix(n.device, "wg") {
-				return s + " on " + n.name + " (WireGuard tunnel " + n.device + ")", true
+				return s + " via " + n.name + " (" + n.device + ")", true
 			}
 			if strings.HasPrefix(n.device, "ovpn") || strings.HasPrefix(n.device, "tun") {
-				return s + " on " + n.name + " (VPN)", true
+				return s + " via " + n.name + " (VPN)", true
 			}
 			return s + " on " + n.name, false
 		}
@@ -69,54 +69,10 @@ func (a *App) whereFrom(ip string) (text string, tunnel bool) {
 var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
 
 func (a *App) describeThreat(al Alert) (title, body string) {
-	var b strings.Builder
-	b.WriteString(al.Sig + "\n")
+	action := "not blocked"
 	switch strings.ToLower(al.Action) {
 	case "blocked", "drop", "dropped":
-		b.WriteString("Action: BLOCKED by Suricata.\n")
-	default:
-		b.WriteString("Action: NOT blocked. Suricata only logged it (detection mode), the traffic went through.\n")
-	}
-	from, tunnel := a.whereFrom(al.Src)
-	b.WriteString("From: " + from + "\n")
-	if tunnel {
-		b.WriteString("  It came in through the tunnel: the real sender is on the other side (for example a reverse proxy on a VPS), so its own address is not visible here.\n")
-	}
-	to, _ := a.whereFrom(al.Dst)
-	svc := service(al.Proto, fmt.Sprint(al.Dport))
-	b.WriteString("To: " + to + ", " + svc + "\n")
-	a.mu.RLock()
-	for _, e := range a.more.Exposure {
-		if e.Enabled && e.Target == al.Dst && (e.TPort == fmt.Sprint(al.Dport) || (e.TPort == "" && e.Port == fmt.Sprint(al.Dport))) {
-			b.WriteString(fmt.Sprintf("  Published by a port forward on %s (port %s)%s.\n", e.Iface, e.Port, map[bool]string{true: ": " + e.Desc, false: ""}[e.Desc != ""]))
-			break
-		}
-	}
-	a.mu.RUnlock()
-	kind := al.Class
-	if kind == "" {
-		kind = "unknown type"
-	}
-	b.WriteString(fmt.Sprintf("Type: %s · signature %d · interface %s\n", kind, al.SID, al.Iface))
-	// what the same source did in the last hour
-	if rows, err := a.st.db.Query(`SELECT sig, COUNT(*) n FROM alerts WHERE src=? AND ts>=? GROUP BY sig ORDER BY n DESC LIMIT 4`,
-		al.Src, time.Now().Add(-time.Hour).UnixMilli()); err == nil {
-		var parts []string
-		var total int64
-		for rows.Next() {
-			var sig string
-			var n int64
-			rows.Scan(&sig, &n)
-			total += n
-			parts = append(parts, fmt.Sprintf("%d× %s", n, sig))
-		}
-		rows.Close()
-		if total > 1 {
-			b.WriteString(fmt.Sprintf("Same source, last hour: %s\n", strings.Join(parts, "; ")))
-		}
-	}
-	if c := cveRe.FindString(al.Sig); c != "" {
-		b.WriteString("About " + c + ": https://www.cve.org/CVERecord?id=" + c + "\n")
+		action = "blocked"
 	}
 	target := al.Dst
 	a.mu.RLock()
@@ -124,7 +80,23 @@ func (a *App) describeThreat(al Alert) (title, body string) {
 		target = n
 	}
 	a.mu.RUnlock()
-	return fmt.Sprintf("High-severity threat → %s, %s", target, svc), strings.TrimSpace(b.String())
+	title = fmt.Sprintf("Threat → %s %s · %s", target, service(al.Proto, fmt.Sprint(al.Dport)), action)
+
+	lines := []string{al.Sig}
+	from, tunnel := a.whereFrom(al.Src)
+	if tunnel {
+		from += ", real sender hidden"
+	}
+	lines = append(lines, "From "+from)
+	var n int64
+	a.st.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE src=? AND ts>=?`, al.Src, time.Now().Add(-time.Hour).UnixMilli()).Scan(&n)
+	if n > 1 {
+		lines = append(lines, fmt.Sprintf("%d alerts from this source in the last hour", n))
+	}
+	if c := cveRe.FindString(al.Sig); c != "" {
+		lines = append(lines, "https://www.cve.org/CVERecord?id="+c)
+	}
+	return title, strings.Join(lines, "\n")
 }
 
 // testThreat sends the newest real high-severity alert of the last 7 days
@@ -135,6 +107,6 @@ func (a *App) testThreat(ctx context.Context) string {
 		return a.notif.TestThreat()
 	}
 	title, body := a.describeThreat(list[0])
-	body += "\n(TEST: a copy of the alert from " + time.UnixMilli(list[0].TS).Format("2 Jan 15:04") + ", sent again on request.)"
+	body += "\n(test: alert of " + time.UnixMilli(list[0].TS).Format("2 Jan 15:04") + ")"
 	return a.notif.deliver(a.notif.Settings(), "[TEST] "+title, body, true)
 }

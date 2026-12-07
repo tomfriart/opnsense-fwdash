@@ -169,19 +169,15 @@ func TestThreatText(t *testing.T) {
 	st.AddAlert(al)
 	title, body := a.describeThreat(al)
 	for _, want := range []string{
-		"Action: NOT blocked",
-		"From: 10.99.0.2 on VPSTunnel (WireGuard tunnel wg3)",
-		"the real sender is on the other side",
-		"To: nas1 (192.168.1.248) on LAN, TCP 8698",
-		"Type: credential-theft · signature 2056027",
-		"3× ET INFO Request to Hidden Environment File - Inbound",
+		"From 10.99.0.2 via VPSTunnel (wg3), real sender hidden",
+		"4 alerts from this source in the last hour",
 		"https://www.cve.org/CVERecord?id=CVE-2024-44000",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q in:\n%s", want, body)
 		}
 	}
-	if title != "High-severity threat → nas1, TCP 8698" {
+	if title != "Threat → nas1 TCP 8698 · not blocked" {
 		t.Errorf("title %q", title)
 	}
 	t.Logf("%s\n%s", title, body)
