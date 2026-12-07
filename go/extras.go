@@ -544,7 +544,8 @@ type peerAcc struct {
 }
 
 // accPeers is called with a.mu held, from pollTop.
-func (a *App) accPeers(t *Talker, dt float64) (newCC []string) {
+// It returns, per country the client never used before, the server that brought it.
+func (a *App) accPeers(t *Talker, dt float64) (newCC []Peer) {
 	for _, p := range t.Peers {
 		if p.CC == "" || p.CC == "LAN" {
 			continue
@@ -563,16 +564,16 @@ func (a *App) accPeers(t *Talker, dt float64) (newCC []string) {
 		}
 		if !known[p.CC] {
 			known[p.CC] = true
-			newCC = append(newCC, p.CC)
+			newCC = append(newCC, p)
 		}
 	}
 	return
 }
 
-func (a *App) noteNewCountries(t Talker, ccs []string) {
+func (a *App) noteNewCountries(t Talker, peers []Peer) {
 	now := time.Now().UnixMilli()
-	for _, cc := range ccs {
-		a.st.db.Exec(`INSERT OR IGNORE INTO client_cc VALUES(?,?,?)`, t.IP, cc, now)
+	for _, p := range peers {
+		a.st.db.Exec(`INSERT OR IGNORE INTO client_cc VALUES(?,?,?)`, t.IP, p.CC, now)
 	}
 	a.mu.RLock()
 	since, ok := a.clientSince[t.IP]
@@ -594,9 +595,9 @@ func (a *App) noteNewCountries(t Talker, ccs []string) {
 	if name == "" {
 		name = t.IP
 	}
-	for _, cc := range ccs {
-		a.notif.Fire("new_country", "ncc:"+t.IP+":"+cc, "New country for "+name,
-			fmt.Sprintf("%s (%s, %s) talked to a server in %s for the first time", name, t.IP, t.Iface, cc), false)
+	for _, p := range peers {
+		a.notif.Fire("new_country", "ncc:"+t.IP+":"+p.CC, "New country for "+name+": "+countryName(p.CC),
+			a.describeNewPeer(t, name, p), false)
 	}
 }
 

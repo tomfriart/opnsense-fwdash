@@ -476,7 +476,7 @@ func (a *App) pollTop(ctx context.Context, dt float64) error {
 			}
 		}
 	}
-	newCC := map[int][]string{}
+	newCC := map[int][]Peer{}
 	for i := range talkers {
 		if c := a.accPeers(&talkers[i], dt); len(c) > 0 {
 			newCC[i] = c
