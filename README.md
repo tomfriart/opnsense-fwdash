@@ -13,7 +13,7 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **World map** of traffic per country, with the countries your GeoIP rule blocks hatched;
   click a country to allow or block it. In the 1 h / 24 h / 7 d views a red dot per country shows the
   number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
-  approximate city location. Hover a country or dot for details; the text updates live
+  approximate city location (live blocks too). Hover a country or dot for details; the text updates live
 - **Traffic per device** (download / upload), top talkers and a live "who talks to whom" flow chart
 - **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
   (close one with a click), **pause internet** per device, now or on a weekly **schedule**

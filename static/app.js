@@ -331,15 +331,18 @@ R.pins = () => {
   S.recentPins = S.recentPins.filter((p) => now - p.t < 12000);
   const seen = new Set();
   let html = '';
+  // zoomed in: at the IP's approximate (city) location; else at the country's centre
+  const loc = typeof ZOOM === 'object' && ZOOM.k >= ZOOM_PTS;
   for (const p of S.recentPins.slice().reverse()) {
-    const key = p.cc + p.color;
-    if (seen.has(key) || !MAP.centers[p.cc]) continue;
+    const at = loc && p.lat != null && p.lon != null;
+    const key = (at ? p.lat.toFixed(2) + ',' + p.lon.toFixed(2) : p.cc) + p.color;
+    if (seen.has(key) || (!at && !MAP.centers[p.cc])) continue;
     seen.add(key);
-    const pos = mapPos(MAP.centers[p.cc]);
+    const pos = mapPos(at ? [(p.lon + 180) / 360 * 100, (84 - p.lat) / 142 * 100] : MAP.centers[p.cc]);
     if (!pos) continue;
     const [x, y] = pos;
     html += `<span class="pin" style="left:${x}%;top:${y}%;background:${p.color}"></span><span class="ring" style="left:${x}%;top:${y}%;border-color:${p.color}"></span>`;
-    if (seen.size > 25) break;
+    if (seen.size > (loc ? 60 : 25)) break;
   }
   el.innerHTML = html;
   refreshTip();
@@ -936,7 +939,7 @@ function connect() {
     for (const e of rows) {
       S.fw.push(e);
       S.freshKeys.add(e.ts + e.src + e.sport);
-      if (e.action === 'block' && e.cc && e.cc !== 'LAN') S.recentPins.push({ cc: e.cc, color: '#fb7185', t: Date.now() });
+      if (e.action === 'block' && e.cc && e.cc !== 'LAN') S.recentPins.push({ cc: e.cc, lat: e.lat, lon: e.lon, color: '#fb7185', t: Date.now() });
     }
     if (S.fw.length > 1000) S.fw.splice(0, S.fw.length - 1000);
     if (S.paused) S.newWhilePaused += rows.length;
@@ -945,7 +948,7 @@ function connect() {
   on('alerts', (rows) => {
     S.alerts.push(...rows);
     if (S.alerts.length > 200) S.alerts.splice(0, S.alerts.length - 200);
-    for (const a of rows) if (a.sev !== 'Low' && a.cc && a.cc !== 'LAN') S.recentPins.push({ cc: a.cc, color: '#fbbf24', t: Date.now() });
+    for (const a of rows) if (a.sev !== 'Low' && a.cc && a.cc !== 'LAN') S.recentPins.push({ cc: a.cc, lat: a.lat, lon: a.lon, color: '#fbbf24', t: Date.now() });
     if (live()) mark('threats', 'pins');
   });
   on('kpi', (k) => { S.kpi = k; if (k.streams) S.streams = k.streams; if (live()) mark('kpis', 'note'); mark('conn'); });

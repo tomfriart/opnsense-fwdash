@@ -228,6 +228,9 @@ func (a *App) onFw(b []byte) {
 		} else {
 			ev.CC = a.geo.Lookup(r).CC
 		}
+		if l, ok := a.geo.Locate(r); ok {
+			ev.Lat, ev.Lon = l.Lat, l.Lon
+		}
 	} else {
 		ev.CC = "LAN"
 	}
@@ -301,6 +304,9 @@ func (a *App) pollAlerts(ctx context.Context) error {
 			remote = al.Dst
 		}
 		al.CC = a.geo.Lookup(remote).CC
+		if l, ok := a.geo.Locate(remote); ok {
+			al.Lat, al.Lon = l.Lat, l.Lon
+		}
 		if a.st.AddAlert(al) {
 			fresh = append(fresh, al)
 		}

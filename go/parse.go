@@ -12,19 +12,21 @@ import (
 // ---------- firewall log ----------
 
 type FwEvent struct {
-	TS     int64  `json:"ts"` // unix ms
-	Action string `json:"action"`
-	Iface  string `json:"iface"`
-	Dir    string `json:"dir"`
-	Proto  string `json:"proto"`
-	Src    string `json:"src"`
-	Sport  int    `json:"sport,omitempty"`
-	Dst    string `json:"dst"`
-	Dport  int    `json:"dport,omitempty"`
-	Rule   string `json:"rule"`
-	CC     string `json:"cc"`    // country of the remote side
-	SrcCC  string `json:"srcCC"` // country of the source
-	Digest string `json:"-"`
+	TS     int64   `json:"ts"` // unix ms
+	Action string  `json:"action"`
+	Iface  string  `json:"iface"`
+	Dir    string  `json:"dir"`
+	Proto  string  `json:"proto"`
+	Src    string  `json:"src"`
+	Sport  int     `json:"sport,omitempty"`
+	Dst    string  `json:"dst"`
+	Dport  int     `json:"dport,omitempty"`
+	Rule   string  `json:"rule"`
+	CC     string  `json:"cc"`            // country of the remote side
+	SrcCC  string  `json:"srcCC"`         // country of the source
+	Lat    float64 `json:"lat,omitempty"` // approximate place of the remote side (city level, not stored)
+	Lon    float64 `json:"lon,omitempty"`
+	Digest string  `json:"-"`
 }
 
 type rawFw struct {
@@ -91,20 +93,22 @@ func (e FwEvent) RemoteIP() string {
 // ---------- Suricata ----------
 
 type Alert struct {
-	TS     int64  `json:"ts"`
-	SID    int    `json:"sid"`
-	Sig    string `json:"sig"`
-	Sev    string `json:"sev"` // High / Med / Low
-	Class  string `json:"class"`
-	Proto  string `json:"proto"`
-	Src    string `json:"src"`
-	Sport  int    `json:"sport,omitempty"`
-	Dst    string `json:"dst"`
-	Dport  int    `json:"dport,omitempty"`
-	CC     string `json:"cc"`
-	Action string `json:"action"`
-	Iface  string `json:"iface"`
-	Key    string `json:"-"`
+	TS     int64   `json:"ts"`
+	SID    int     `json:"sid"`
+	Sig    string  `json:"sig"`
+	Sev    string  `json:"sev"` // High / Med / Low
+	Class  string  `json:"class"`
+	Proto  string  `json:"proto"`
+	Src    string  `json:"src"`
+	Sport  int     `json:"sport,omitempty"`
+	Dst    string  `json:"dst"`
+	Dport  int     `json:"dport,omitempty"`
+	CC     string  `json:"cc"`
+	Action string  `json:"action"`
+	Iface  string  `json:"iface"`
+	Lat    float64 `json:"lat,omitempty"` // approximate place of the remote side (not stored)
+	Lon    float64 `json:"lon,omitempty"`
+	Key    string  `json:"-"`
 }
 
 type rawAlerts struct {
