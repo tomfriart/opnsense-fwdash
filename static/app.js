@@ -949,6 +949,7 @@ function connect() {
     S.alerts.push(...rows);
     if (S.alerts.length > 200) S.alerts.splice(0, S.alerts.length - 200);
     for (const a of rows) if (a.sev !== 'Low' && a.cc && a.cc !== 'LAN') S.recentPins.push({ cc: a.cc, lat: a.lat, lon: a.lon, color: '#fbbf24', t: Date.now() });
+    if (rows.some((a) => a.sev === 'High') && typeof loadPinned === 'function') setTimeout(loadPinned, 1500);
     if (live()) mark('threats', 'pins');
   });
   on('kpi', (k) => { S.kpi = k; if (k.streams) S.streams = k.streams; if (live()) mark('kpis', 'note'); mark('conn'); });

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fwdash</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="app.css?v=28">
+<link rel="stylesheet" href="app.css?v=29">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -114,7 +114,7 @@
   <section class="card side" aria-label="Threats">
     <div class="head">
       <h2>Threats · Suricata</h2>
-      <div class="tools"><button type="button" id="mutedLink" class="linkbtn small" hidden></button><label class="small"><input type="checkbox" id="showLow"> Show low</label></div>
+      <div class="tools"><button type="button" id="mutedLink" class="linkbtn small" hidden></button><label class="small" id="showHiddenL" hidden><input type="checkbox" id="showHidden"> Show hidden (<span id="showHiddenN">0</span>)</label><label class="small"><input type="checkbox" id="showLow"> Show low</label></div>
     </div>
     <div id="threatSum" class="muted small"></div>
     <div id="threats" class="threats"></div>
@@ -248,8 +248,8 @@
   <div class="drawer-in" id="drawerBody"></div>
 </aside>
 
-<script src="app.js?v=28"></script>
-<script src="app2.js?v=28"></script>
-<script src="app3.js?v=28"></script>
+<script src="app.js?v=29"></script>
+<script src="app2.js?v=29"></script>
+<script src="app3.js?v=29"></script>
 </body>
 </html>

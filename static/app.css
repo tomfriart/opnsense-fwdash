@@ -278,3 +278,6 @@ table.conns td:first-child .muted{white-space:nowrap;overflow:hidden;text-overfl
 .bdot.loc{background:rgba(244,63,94,.7);border-color:rgba(254,205,211,.85)}
 .bdot:hover{background:#f43f5e;border-color:#fff}
 .tiprow{display:flex;justify-content:space-between;gap:12px}
+.pinhead{color:var(--soft);margin:4px 2px 2px;text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
+.th.pinned{border-color:#fb718566;background:color-mix(in srgb,#fb7185 7%,var(--bg))}
+.th.hid{opacity:.55}

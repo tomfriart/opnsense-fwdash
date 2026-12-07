@@ -558,3 +558,54 @@ renderDevice = (d, ipd, m) => {
     <div><h2 style="margin-bottom:6px;font-size:14px">Top domains · 7 days${dom.source ? ' <span class="muted small" style="font-weight:400">from ' + esc(dom.source) + '</span>' : ''}</h2>${domHTML}</div>
     <div><h2 style="margin-bottom:6px;font-size:14px">New behaviour · 7 days</h2>${nbHTML}</div>`);
 };
+
+// --------------- high-severity alerts stay pinned for 24 h until hidden ---------------
+S.pinned = [];
+S.showHidden = false;
+async function loadPinned() {
+  try { const r = await fetch('/api/alerts/high'); if (r.ok) S.pinned = await r.json(); } catch (e) { /* keep the last list */ }
+  mark('threats');
+}
+const alertKey = (a) => `${a.ts}|${a.sid}|${a.src}|${a.sport || 0}`;
+function threatRow(a, pin) {
+  const btn = pin
+    ? `<button type="button" class="mute" data-hide="${esc(pin.id)}" data-on="${pin.hidden ? 0 : 1}" title="${pin.hidden ? 'Show it in the pinned list again' : 'Hide this alert (it is still recorded)'}">${pin.hidden ? 'Unhide' : 'Hide'}</button>`
+    : `<button type="button" class="mute" data-mute="${a.sid}" data-sig="${esc(a.sig)}" title="Hide this signature everywhere (it is still recorded)">Mute</button>`;
+  const when = pin ? new Date(a.ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : hms(a.ts);
+  return `<div class="th${pin ? ' pinned' : ''}${pin && pin.hidden ? ' hid' : ''}"><span class="sev ${a.sev}">${a.sev}</span><div style="min-width:0;flex:1">
+      ${btn}
+      <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
+      <div class="meta">${when} · ${a.cc && a.cc !== 'LAN' ? esc(a.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(a.src)}">${esc(a.src)}</button>${a.sport ? ':' + a.sport : ''}${nameOf(a.src) ? ' <span class="nm">' + esc(nameOf(a.src)) + '</span>' : ''} → <button type="button" class="ipl" data-ip="${esc(a.dst)}">${esc(a.dst)}</button>${a.dport ? ':' + a.dport : ''}${nameOf(a.dst) ? ' <span class="nm">' + esc(nameOf(a.dst)) + '</span>' : ''} · ${esc(a.action)}</div></div></div>`;
+}
+R.threats = () => {
+  const pins = S.pinned.filter((p) => !S.muted[p.sid]);
+  const hiddenN = pins.filter((p) => p.hidden).length;
+  const shownPins = pins.filter((p) => S.showHidden || !p.hidden);
+  const pinKeys = new Set(pins.map(alertKey));
+  const all = alertRows().filter((a) => !S.muted[a.sid]);
+  const rest = all.filter((a) => !pinKeys.has(alertKey(a)));
+  const list = rest.filter((a) => S.showLow || a.sev !== 'Low').slice(-60).reverse();
+  const low = all.filter((a) => a.sev === 'Low').length;
+  const mutedN = Object.keys(S.muted).length;
+  $('#threatSum').textContent = `${num(all.length - low)} medium/high · ${num(low)} low ${S.showLow ? 'shown' : 'hidden'} · ${live() ? 'recent' : rangeLabel()}`;
+  $('#mutedLink').hidden = !mutedN; $('#mutedLink').textContent = `${mutedN} muted signature${mutedN > 1 ? 's' : ''}`;
+  $('#showHiddenL').hidden = !hiddenN && !S.showHidden;
+  $('#showHiddenN').textContent = hiddenN;
+  const pinHTML = shownPins.length ? `<div class="pinhead small">High severity · last 24 h</div>${shownPins.map((p) => threatRow(p, p)).join('')}${list.length ? '<div class="pinhead small">Recent</div>' : ''}` : '';
+  $('#threats').innerHTML = pinHTML + (list.length ? list.map((a) => threatRow(a)).join('')
+    : (shownPins.length ? '' : `<div class="empty">${all.length ? 'Only low-severity alerts. Tick “Show low” to see them.' : 'No Suricata alerts.'}</div>`));
+};
+$('#showHidden').addEventListener('change', (e) => { S.showHidden = e.target.checked; mark('threats'); });
+$('#threats').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-hide]');
+  if (!b) return;
+  b.disabled = true;
+  try { await post('/api/alerts/hide', { id: b.dataset.hide, hide: b.dataset.on === '1' }); await loadPinned(); }
+  catch (err) { b.disabled = false; b.textContent = 'Failed'; }
+});
+Object.assign(EXTRA_EVENTS, {
+  pinned: () => loadPinned(),
+  muted: ((prev) => (m) => { prev(m); loadPinned(); })(EXTRA_EVENTS.muted),
+});
+loadPinned();
+setInterval(loadPinned, 60000);
