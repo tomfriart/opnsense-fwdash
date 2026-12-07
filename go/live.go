@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"sort"
@@ -57,6 +58,7 @@ type App struct {
 
 	mu          sync.RWMutex
 	ifnames     map[string]string // device -> description (vlan0.20 -> WAN)
+	ifnets      []ifNet           // the firewall's own subnets, per interface
 	ifkeys      map[string]string // config key -> description (wan -> WAN)
 	fwIPs       map[string]bool   // the firewall's own addresses
 	fw          []FwEvent
@@ -200,18 +202,30 @@ func (a *App) loadInterfaces(ctx context.Context) error {
 	var addrs map[string]struct {
 		IPv4 []struct {
 			IPAddr string `json:"ipaddr"`
+			Bits   int    `json:"subnetbits"`
 		} `json:"ipv4"`
 	}
 	fwIPs := map[string]bool{}
+	var nets []ifNet
 	if a.opn.Get(ctx, "/api/diagnostics/interface/get_interface_config", &addrs) == nil {
-		for _, v := range addrs {
+		for dev, v := range addrs {
 			for _, x := range v.IPv4 {
 				fwIPs[x.IPAddr] = true
+				if _, n, err := net.ParseCIDR(fmt.Sprintf("%s/%d", x.IPAddr, x.Bits)); err == nil && x.Bits > 0 && dev != "lo0" {
+					name := names[dev]
+					if name == "" {
+						name = dev
+					}
+					nets = append(nets, ifNet{name: name, device: dev, net: n})
+				}
 			}
 		}
 	}
 	a.mu.Lock()
 	a.ifnames, a.ifkeys = names, keys
+	if len(nets) > 0 {
+		a.ifnets = nets
+	}
 	if len(fwIPs) > 0 {
 		a.fwIPs = fwIPs
 	}
@@ -333,8 +347,8 @@ func (a *App) pollAlerts(ctx context.Context) error {
 	if !first || time.Since(time.UnixMilli(fresh[len(fresh)-1].TS)) < 2*time.Minute {
 		for _, al := range fresh {
 			if al.Sev == "High" && !a.isMuted(al.SID) && time.Since(time.UnixMilli(al.TS)) < 10*time.Minute {
-				a.notif.Fire("threat_high", "threat:"+al.Src, "High-severity threat",
-					al.Sig+" from "+al.Src+" ("+al.CC+") to "+al.Dst, true)
+				title, body := a.describeThreat(al)
+				a.notif.Fire("threat_high", "threat:"+al.Src, title, body, true)
 			}
 		}
 	}

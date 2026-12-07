@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -150,4 +152,37 @@ func TestAdGuardDomains(t *testing.T) {
 	if got := a.domains.lookup("192.168.1.50", "203.0.113.7"); got != "api.example.com" {
 		t.Fatalf("answer address not mapped to its domain: %q", got)
 	}
+}
+
+func TestThreatText(t *testing.T) {
+	a, st := newTestApp(t)
+	_, wg, _ := net.ParseCIDR("10.99.0.1/30")
+	_, lan, _ := net.ParseCIDR("192.168.1.1/24")
+	a.ifnets = []ifNet{{name: "VPSTunnel", device: "wg3", net: wg}, {name: "LAN", device: "em0", net: lan}}
+	a.names = map[string]string{"192.168.1.248": "nas1"}
+	now := time.Now().UnixMilli()
+	for i := 0; i < 3; i++ {
+		st.AddAlert(Alert{TS: now - int64(i), Key: fmt.Sprint("k", i), SID: 2000001, Sig: "ET INFO Request to Hidden Environment File - Inbound", Sev: "Low", Src: "10.99.0.2", Dst: "192.168.1.248"})
+	}
+	al := Alert{TS: now, Key: "x", SID: 2056027, Sig: "ET WEB_SPECIFIC_APPS Wordpress LiteSpeed Cache Plugin debug.log Access Attempt (CVE-2024-44000)",
+		Sev: "High", Class: "credential-theft", Proto: "TCP", Src: "10.99.0.2", Sport: 45690, Dst: "192.168.1.248", Dport: 8698, CC: "LAN", Action: "allowed", Iface: "LAN"}
+	st.AddAlert(al)
+	title, body := a.describeThreat(al)
+	for _, want := range []string{
+		"Action: NOT blocked",
+		"From: 10.99.0.2 on VPSTunnel (WireGuard tunnel wg3)",
+		"the real sender is on the other side",
+		"To: nas1 (192.168.1.248) on LAN, TCP 8698",
+		"Type: credential-theft · signature 2056027",
+		"3× ET INFO Request to Hidden Environment File - Inbound",
+		"https://www.cve.org/CVERecord?id=CVE-2024-44000",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("missing %q in:\n%s", want, body)
+		}
+	}
+	if title != "High-severity threat → nas1, TCP 8698" {
+		t.Errorf("title %q", title)
+	}
+	t.Logf("%s\n%s", title, body)
 }

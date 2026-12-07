@@ -137,7 +137,7 @@ func (a *App) Routes(static http.Handler) *http.ServeMux {
 			return
 		}
 		if r.URL.Query().Get("kind") == "threat" {
-			writeJSON(w, map[string]string{"sent": a.notif.TestThreat()})
+			writeJSON(w, map[string]string{"sent": a.testThreat(r.Context())})
 			return
 		}
 		writeJSON(w, map[string]string{"sent": a.notif.Test()})
