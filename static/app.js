@@ -191,17 +191,8 @@ async function loadMap() {
   el.innerHTML = svg;
   el.querySelectorAll('#mapC path').forEach((p) => { MAP.paths[p.dataset.cc] = p; });
   el.querySelectorAll('#mapH path').forEach((p) => { MAP.hatch[p.dataset.cc] = p; });
-  el.addEventListener('mousemove', (e) => {
-    const cc = e.target.dataset?.cc;
-    if (!cc) { hideTip(); return; }
-    const g = geoRows().find((x) => x.cc === cc) || {};
-    const blk = blockedCC(cc);
-    showTip(e, `<b>${esc(NAME[cc] || cc)}</b> <span class="muted">${esc(cc)}</span>${blk ? ' <span style="color:#fb7185">· blocked</span>' : ''}
-      <div class="muted">${live() ? 'Last 15 min' : 'Selected range'}: ${fmtBytes(g.bytes)} traffic · ${num(g.blocks)} blocks${g.bps ? ' · now ' + fmtBps(g.bps) : ''}</div>
-      ${blk && S.blocked.rules?.length ? `<div class="muted">Rule: ${esc(S.blocked.rules[0])}</div>` : ''}
-      <div class="muted small">Click to filter the log and allow or block it</div>`);
-  });
-  el.addEventListener('mouseleave', hideTip);
+  el.addEventListener('mousemove', (e) => { HOVER = { x: e.clientX, y: e.clientY }; refreshTip(); });
+  el.addEventListener('mouseleave', () => { HOVER = null; hideTip(); });
   el.addEventListener('click', (e) => {
     const cc = e.target.dataset?.cc;
     if (!cc) return;
@@ -240,6 +231,74 @@ R.map = () => {
 // view keeps only the short flashes of new blocks.
 const compact = (n) => n >= 1e6 ? (n / 1e6).toFixed(n < 1e7 ? 1 : 0) + 'M' : n >= 1e3 ? (n / 1e3).toFixed(n < 1e4 ? 1 : 0) + 'k' : String(n);
 let bdotsKey = '';
+let HOVER = null; // last mouse position over the map
+const ZOOM_PTS = 2; // from this zoom on, history views place blocked IPs at their approximate location
+const ptKey = (p) => p.lat.toFixed(2) + ',' + p.lon.toFixed(2) + ',' + p.cc;
+const ipRows = (list) => list.map((x) => `<div class="tiprow"><span class="mono">${esc(x.ip)}</span><span class="mono muted">${num(x.n)}</span></div>`).join('');
+function mapTipHtml(t) {
+  const pt = t.closest?.('.bdot[data-pt]');
+  if (pt) {
+    const p = (S.mapPts?.points || []).find((x) => ptKey(x) === pt.dataset.pt);
+    if (!p) return '';
+    const place = [p.city, p.region].filter(Boolean).join(', ');
+    return `<b>${esc(place || NAME[p.cc] || p.cc)}</b> <span class="muted">${esc(place ? (NAME[p.cc] || p.cc) : '')} ${esc(p.cc)}</span>
+      <div class="muted">${rangeLabel()}: <b style="color:#fda4af">${num(p.n)}</b> block${p.n === 1 ? '' : 's'} from ${num(p.ips)} IP${p.ips === 1 ? '' : 's'}</div>
+      ${ipRows(p.top)}${p.ips > p.top.length ? `<div class="muted small">and ${num(p.ips - p.top.length)} more</div>` : ''}
+      <div class="muted small">Approximate location (city level)</div>`;
+  }
+  const cc = t.dataset?.cc || t.closest?.('[data-cc]')?.dataset.cc;
+  if (!cc || !MAP.paths[cc]) return '';
+  const g = geoRows().find((x) => x.cc === cc) || {};
+  const blk = blockedCC(cc);
+  let ips = '';
+  if (!live() && S.mapPts?.points) {
+    const top = S.mapPts.points.filter((x) => x.cc === cc).flatMap((x) => x.top).sort((a, b) => b.n - a.n).slice(0, 3);
+    if (top.length) ips = '<div class="muted small" style="margin-top:4px">Most blocked IPs</div>' + ipRows(top);
+  }
+  return `<b>${esc(NAME[cc] || cc)}</b> <span class="muted">${esc(cc)}</span>${blk ? ' <span style="color:#fb7185">· blocked</span>' : ''}
+    <div class="muted">${live() ? 'Last 15 min' : 'Selected range'}: ${fmtBytes(g.bytes)} traffic · <span style="${g.blocks ? 'color:#fda4af' : ''}">${num(g.blocks)} blocks</span>${g.bps ? ' · now ' + fmtBps(g.bps) : ''}</div>
+    ${blk && S.blocked.rules?.length ? `<div class="muted">Rule: ${esc(S.blocked.rules[0])}</div>` : ''}${ips}
+    <div class="muted small">Click to filter the log and allow or block it</div>`;
+}
+// called on mouse moves and after every map redraw, so the text follows the live numbers
+function refreshTip() {
+  if (!HOVER) return;
+  const t = document.elementFromPoint(HOVER.x, HOVER.y);
+  const html = t && $('#map').contains(t) && !t.closest('.zoomctl,#geoEdit') ? mapTipHtml(t) : '';
+  if (html) showTip({ clientX: HOVER.x, clientY: HOVER.y }, html); else hideTip();
+}
+function drawLocDots(el, W, H) {
+  const all = S.mapPts?.points || [];
+  const vis = [];
+  for (const p of all) {
+    const pos = mapPos([(p.lon + 180) / 360 * 100, (84 - p.lat) / 142 * 100]);
+    if (pos) vis.push({ p, x: pos[0] / 100 * W, y: pos[1] / 100 * H });
+  }
+  const max = vis.reduce((m, o) => Math.max(m, o.p.n), 1);
+  vis.forEach((o) => { o.d = 5 + 11 * Math.sqrt(o.p.n / max); });
+  vis.sort((a, b) => a.p.n - b.p.n); // biggest on top
+  let html = vis.map((o) => `<span class="bdot loc" data-cc="${esc(o.p.cc)}" data-pt="${ptKey(o.p)}" style="left:${o.x.toFixed(1)}px;top:${o.y.toFixed(1)}px;width:${o.d.toFixed(1)}px;height:${o.d.toFixed(1)}px"></span>`).join('');
+  html += labels(vis.slice().reverse().slice(0, 60).map((o) => ({ ...o, n: o.p.n })), W, vis.map((o) => [o.x - o.d / 2, o.y - o.d / 2, o.d, o.d]));
+  el.innerHTML = html;
+  $('#lgBlocksT').textContent = S.mapPts?.ready === false ? 'Blocks (location data still downloading)' : 'Blocked IPs (approx. location)';
+}
+// number labels, biggest first: right of the dot, else left; skipped when it would cover a dot or another label
+function labels(dots, W, boxes) {
+  let html = '';
+  const hit = (b, skip) => boxes.some((c, i) => i !== skip && b[0] < c[0] + c[2] && b[0] + b[2] > c[0] && b[1] < c[1] + c[3] && b[1] + b[3] > c[1]);
+  dots.forEach((o) => {
+    const t = compact(o.n), w = t.length * 6.6 + 6, h = 14;
+    const self = boxes.findIndex((c) => Math.abs(c[0] + c[2] / 2 - o.x) < 0.01 && Math.abs(c[1] + c[3] / 2 - o.y) < 0.01);
+    for (const lx of [o.x + o.d / 2 + 2, o.x - o.d / 2 - 2 - w]) {
+      const b = [lx, o.y - h / 2, w, h];
+      if (lx < 0 || lx + w > W || hit(b, self)) continue;
+      boxes.push(b);
+      html += `<span class="blab" style="left:${lx.toFixed(1)}px;top:${b[1].toFixed(1)}px">${t}</span>`;
+      break;
+    }
+  });
+  return html;
+}
 function drawBlockDots() {
   const el = $('#bdots'), box = $('#map');
   if (!el || !MAP.ready) return;
@@ -248,30 +307,20 @@ function drawBlockDots() {
   if (live()) { el.innerHTML = ''; bdotsKey = ''; return; }
   const rows = geoRows().filter((g) => g.blocks > 0 && MAP.centers[g.cc]).sort((a, b) => b.blocks - a.blocks);
   const W = box.clientWidth, H = box.clientHeight;
-  const key = [S.range, W, H, typeof ZOOM === 'object' ? [ZOOM.x, ZOOM.y, ZOOM.k].join() : '', rows.map((g) => g.cc + g.blocks).join()].join('|');
+  const loc = typeof ZOOM === 'object' && ZOOM.k >= ZOOM_PTS && S.mapPts?.range === S.range;
+  const key = [S.range, W, H, typeof ZOOM === 'object' ? [ZOOM.x, ZOOM.y, ZOOM.k].join() : '', loc ? 'loc' + S.mapPts.t : rows.map((g) => g.cc + g.blocks).join()].join('|');
   if (key === bdotsKey) return;
   bdotsKey = key;
+  if (loc) { drawLocDots(el, W, H); return; }
+  $('#lgBlocksT').textContent = 'Blocks (number) · zoom in for IP locations';
   const max = rows[0]?.blocks || 1;
   const dots = [];
   for (const g of rows) {
     const pos = mapPos(MAP.centers[g.cc]);
     if (pos) dots.push({ g, x: pos[0] / 100 * W, y: pos[1] / 100 * H, d: 6 + 12 * Math.sqrt(g.blocks / max) });
   }
-  let html = dots.map((o) => `<span class="bdot" style="left:${o.x.toFixed(1)}px;top:${o.y.toFixed(1)}px;width:${o.d.toFixed(1)}px;height:${o.d.toFixed(1)}px"></span>`).join('');
-  // labels, biggest first: right of the dot, else left; skipped when it would cover a dot or another label
-  const boxes = dots.map((o) => [o.x - o.d / 2, o.y - o.d / 2, o.d, o.d]);
-  const hit = (b, skip) => boxes.some((c, i) => i !== skip && b[0] < c[0] + c[2] && b[0] + b[2] > c[0] && b[1] < c[1] + c[3] && b[1] + b[3] > c[1]);
-  dots.forEach((o, i) => {
-    const t = compact(o.g.blocks), w = t.length * 6.6 + 6, h = 14;
-    for (const lx of [o.x + o.d / 2 + 2, o.x - o.d / 2 - 2 - w]) {
-      const b = [lx, o.y - h / 2, w, h];
-      if (lx < 0 || lx + w > W || hit(b, i)) continue;
-      boxes.push(b);
-      html += `<span class="blab" style="left:${lx.toFixed(1)}px;top:${b[1].toFixed(1)}px">${t}</span>`;
-      break;
-    }
-  });
-  el.innerHTML = html;
+  el.innerHTML = dots.map((o) => `<span class="bdot" data-cc="${esc(o.g.cc)}" style="left:${o.x.toFixed(1)}px;top:${o.y.toFixed(1)}px;width:${o.d.toFixed(1)}px;height:${o.d.toFixed(1)}px"></span>`).join('')
+    + labels(dots.map((o) => ({ ...o, n: o.g.blocks })), W, dots.map((o) => [o.x - o.d / 2, o.y - o.d / 2, o.d, o.d]));
 }
 
 R.pins = () => {
@@ -293,6 +342,7 @@ R.pins = () => {
     if (seen.size > 25) break;
   }
   el.innerHTML = html;
+  refreshTip();
 };
 
 R.countries = () => {
@@ -833,12 +883,27 @@ R.bell = () => { const b = $('#bellCount'); b.hidden = !S.unread; b.textContent 
 
 // --------------- range / pause ---------------
 function rangeLabel() { return { '1h': 'last hour', '24h': 'last 24 h', '7d': 'last 7 days' }[S.range] || 'live'; }
-async function loadHistory() {
+async function loadHistory(quiet) {
   if (live()) { S.hist = null; renderAll(); return; }
-  $('#rangeNote').textContent = 'Loading history…';
-  try { S.hist = await api('/api/history?range=' + S.range); } catch (err) { $('#rangeNote').textContent = 'History failed: ' + err.message; return; }
+  if (!quiet) $('#rangeNote').textContent = 'Loading history…';
+  const range = S.range;
+  let h;
+  try { h = await api('/api/history?range=' + range); } catch (err) { if (!quiet) $('#rangeNote').textContent = 'History failed: ' + err.message; return; }
+  if (range !== S.range) return; // the user picked another range meanwhile
+  S.hist = h;
   renderAll();
+  loadMapPts(range);
 }
+async function loadMapPts(range) {
+  try {
+    const r = await api('/api/map/blocks?range=' + range);
+    if (range !== S.range) return;
+    S.mapPts = { ...r, range, t: Date.now() };
+    mark('pins');
+  } catch (e) { /* the country dots still work */ }
+}
+// history views refresh every minute, so the dots and the hover text stay current
+setInterval(() => { if (!live() && !document.hidden) loadHistory(true); }, 60000);
 async function loadTops() {
   try { S.tops = await api('/api/history?range=1h&only=tops'); if (live()) mark('tops'); } catch (e) { /* retry later */ }
 }

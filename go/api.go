@@ -118,6 +118,7 @@ func (a *App) Routes(static http.Handler) *http.ServeMux {
 		w.Write(b)
 	})
 	mux.HandleFunc("/api/history", a.handleHistory)
+	mux.HandleFunc("/api/map/blocks", a.handleMapBlocks)
 	mux.HandleFunc("/api/ip", a.handleIP)
 	mux.HandleFunc("/api/block", a.handleBlock)
 	mux.HandleFunc("/api/notify", a.handleNotify)

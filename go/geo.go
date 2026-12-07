@@ -23,6 +23,7 @@ type Geo struct {
 	mu      sync.RWMutex
 	country *maxminddb.Reader
 	asn     *maxminddb.Reader
+	city    *maxminddb.Reader // approximate location, for the zoomed-in map
 }
 
 type GeoInfo struct {
@@ -78,8 +79,9 @@ func (g *Geo) path(kind string) string { return filepath.Join(g.dir, "dbip-"+kin
 
 // Run makes sure the databases exist, then re-checks once a day.
 func (g *Geo) Run(ctx context.Context) {
+	g.open() // use what is already on disk while a download runs
 	for {
-		for _, kind := range []string{"country", "asn"} {
+		for _, kind := range []string{"country", "asn", "city"} {
 			p := g.path(kind)
 			st, err := os.Stat(p)
 			if err != nil || time.Since(st.ModTime()) > 35*24*time.Hour {
@@ -102,8 +104,15 @@ func (g *Geo) Run(ctx context.Context) {
 func (g *Geo) open() {
 	c, err1 := maxminddb.Open(g.path("country"))
 	a, err2 := maxminddb.Open(g.path("asn"))
+	ci, err3 := maxminddb.Open(g.path("city"))
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	if err3 == nil {
+		if g.city != nil {
+			g.city.Close()
+		}
+		g.city = ci
+	}
 	if err1 == nil {
 		if g.country != nil {
 			g.country.Close()
@@ -169,4 +178,54 @@ func fetchGz(ctx context.Context, url, dest string) error {
 	}
 	r.Close()
 	return os.Rename(tmp, dest)
+}
+
+// Loc is the approximate place of an IP: DB-IP lite gives the city centre
+// (or the country centre when the city is unknown), never an exact address.
+type Loc struct {
+	Lat    float64 `json:"lat"`
+	Lon    float64 `json:"lon"`
+	City   string  `json:"city,omitempty"`
+	Region string  `json:"region,omitempty"`
+}
+
+// Locate returns false when the city database is not there (yet) or the IP
+// has no location.
+func (g *Geo) Locate(s string) (Loc, bool) {
+	ip := net.ParseIP(s)
+	if ip == nil || isPrivate(ip) {
+		return Loc{}, false
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	if g.city == nil {
+		return Loc{}, false
+	}
+	var rec struct {
+		City struct {
+			Names map[string]string `maxminddb:"names"`
+		} `maxminddb:"city"`
+		Subdivisions []struct {
+			Names map[string]string `maxminddb:"names"`
+		} `maxminddb:"subdivisions"`
+		Location struct {
+			Lat *float64 `maxminddb:"latitude"`
+			Lon *float64 `maxminddb:"longitude"`
+		} `maxminddb:"location"`
+	}
+	if g.city.Lookup(ip, &rec) != nil || rec.Location.Lat == nil || rec.Location.Lon == nil {
+		return Loc{}, false
+	}
+	l := Loc{Lat: *rec.Location.Lat, Lon: *rec.Location.Lon, City: rec.City.Names["en"]}
+	if len(rec.Subdivisions) > 0 {
+		l.Region = rec.Subdivisions[0].Names["en"]
+	}
+	return l, true
+}
+
+// HasCity tells whether the location database is loaded.
+func (g *Geo) HasCity() bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.city != nil
 }

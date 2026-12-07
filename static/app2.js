@@ -271,7 +271,7 @@ $('#exportBtn').addEventListener('click', () => {
 });
 
 // --------------- map zoom: Ctrl+wheel / pinch, drag to pan, buttons ---------------
-const ZOOM = { W: 1000, H: 470, x: 0, y: 0, k: 1, max: 12 };
+const ZOOM = { W: 1000, H: 470, x: 0, y: 0, k: 1, max: 30 };
 // pin positions are stored as % of the full map; convert to % of the current view
 function mapPos([px, py]) {
   const sx = px / 100 * ZOOM.W, sy = py / 100 * ZOOM.H;
