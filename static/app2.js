@@ -243,7 +243,7 @@ function renderDevice(d, ipd, msg) {
 
 // --------------- CSV export ---------------
 $('#exportBtn').addEventListener('click', () => {
-  const r = live() ? '1h' : S.range;
+  const r = live() ? '1h' : ['1h', '24h', '7d'].includes(S.range) ? S.range : '7d'; // detail is kept 7 days
   const filt = [S.act !== 'all' ? (S.act === 'block' ? 'blocked only' : 'passed only') : '', S.iface ? 'interface ' + S.iface : '', S.search ? '“' + S.search + '”' : ''].filter(Boolean).join(', ');
   openDrawer(`<div class="head"><h1>Export CSV</h1>${closeBtn}</div>
     <form id="xForm" class="form">

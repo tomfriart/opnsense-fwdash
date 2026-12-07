@@ -90,6 +90,8 @@ type App struct {
 	minuteTS    int64
 	hosts       *hostCache
 	domains     *domainMap
+	beh         *behaviour // connection habits per device (behaviour.go)
+	ag          *OPN       // AdGuard Home on the firewall, optional (adguard.go)
 	crowdsec    CrowdSec
 	zen         Zenarmor
 	watch       watchState
@@ -125,6 +127,12 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 
 func (a *App) Start(ctx context.Context) {
 	a.loadCustomNames()
+	a.loadBehaviour()
+	go a.every(ctx, "connections", time.Minute, a.pollStates)
+	if a.ag != nil {
+		go a.every(ctx, "adguard queries", 20*time.Second, a.pollAdGuard)
+	}
+	go a.every(ctx, "dns history purge", time.Hour, func(context.Context) error { a.purgeDNS(); return nil })
 	// refill the live view from history so a restart does not start empty
 	a.fw = a.st.RecentFw(fwRing)
 	a.alerts = a.queryAlerts(ctx, `ORDER BY ts DESC LIMIT ?`, alertRing)
@@ -848,6 +856,7 @@ func (a *App) geoSnapshot() []CountryStat {
 // encoding them after unlocking can crash the program (concurrent map access).
 func (a *App) SnapshotJSON() ([]byte, error) {
 	geo := a.geoSnapshot()
+	bypass := a.dnsBypassList("")
 	devs := a.deviceList()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
@@ -883,6 +892,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"muted":      a.muted,
 		"fwIPs":      a.fwIPs,
 		"dnsClients": a.domains.usingUnbound(),
+		"dnsBypass":  bypass,
 	})
 }
 

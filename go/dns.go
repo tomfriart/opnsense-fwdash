@@ -106,6 +106,9 @@ func (d *domainMap) run(ctx context.Context) {
 // pollDNS reads Unbound's recent queries; client names (host.home.arpa)
 // are mapped back to IPs through the device list.
 func (a *App) pollDNS(ctx context.Context) error {
+	if a.ag != nil {
+		return nil // AdGuard Home answers DNS: its log is read instead (adguard.go)
+	}
 	var raw json.RawMessage
 	if err := a.opn.Post(ctx, "/api/unbound/overview/search_queries", map[string]any{"current": 1, "rowCount": 2000}, &raw); err != nil {
 		return err

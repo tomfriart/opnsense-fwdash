@@ -511,7 +511,7 @@ R.chart = () => {
   }
   const lineD = line.length > 1 ? `<path d="M${line.map((p) => X(p.ts) + ',' + Y(p.v)).join('L')}" fill="none" stroke="#e5e7eb" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"></path>` : '';
   const ticks = [1, 0.75, 0.5, 0.25, 0].map((f) => fmtBps(max * f));
-  const xl = [0, 1 / 3, 2 / 3, 1].map((f) => new Date(t0 + span * f).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(span > 864e5 ? { day: 'numeric', month: 'short' } : {}) }));
+  const xl = [0, 1 / 3, 2 / 3, 1].map((f) => (span > 20 * 864e5 ? new Date(t0 + span * f).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t0 + span * f).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(span > 864e5 ? { day: 'numeric', month: 'short' } : {}) })));
   el.innerHTML = `<div class="yax">${ticks.map((t) => `<span>${t}</span>`).join('')}</div>
     <div class="plot"><svg viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label="Stacked chart of traffic per client">
       <g stroke="#1f2937" stroke-width="1">${[0, 50, 100, 150].map((y) => `<line x1="0" y1="${y}" x2="800" y2="${y}" vector-effect="non-scaling-stroke"></line>`).join('')}</g>
@@ -788,7 +788,7 @@ function renderIP(d, msg) {
 }
 
 // --------------- notifications ---------------
-const NCOLOR = { zenarmor_threat: '#fb7185', zenarmor_down: '#f43f5e', threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', firmware_update: '#2dd4bf', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
+const NCOLOR = { dns_bypass: '#fbbf24', new_behaviour: '#fbbf24', zenarmor_threat: '#fb7185', zenarmor_down: '#f43f5e', threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', firmware_update: '#2dd4bf', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function noteHTML(n) {
   return `<div class="note"><span class="dot" style="background:${NCOLOR[n.kind] || '#64748b'}"></span><div style="flex:1;min-width:0">
@@ -802,7 +802,7 @@ async function openNotify() {
   let d;
   try { d = await api('/api/notify'); } catch (err) { $('#drawerBody').insertAdjacentHTML('beforeend', `<div class="status err">${esc(err.message)}</div>`); return; }
   const c = d.settings;
-  const order = ['threat_high', 'new_device', 'new_country', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'config_change', 'firmware_update', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
+  const order = ['threat_high', 'new_device', 'new_country', 'new_behaviour', 'dns_bypass', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'config_change', 'firmware_update', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
   openDrawer(`<div class="head"><h1>Notifications</h1>${closeBtn}</div>
     <section><div class="head" style="margin-bottom:8px"><h2 style="font-size:14px">Recent · <span id="nTotal">${num(d.total)}</span> stored</h2>
         <button type="button" class="btn" id="nClear"${d.total ? '' : ' hidden'}>Clear all</button></div>
@@ -816,7 +816,7 @@ async function openNotify() {
       <label>Telegram chat ID<input type="text" name="tgChat" value="${esc(c.tgChat)}" placeholder="e.g. 123456789"></label>
       <label>Discord webhook URL (optional)<input type="text" name="discordUrl" value="${esc(c.discordUrl || '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><span class="muted small">In Discord: channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL</span></label>
       <h2 style="font-size:14px;margin-top:8px">Notify me when</h2>
-      ${order.map((k) => `<label class="rule"><input type="checkbox" name="r_${k}"${c.rules?.[k] ? ' checked' : ''}><span>${esc(d.titles[k])}${k === 'client_bw' ? ` <span class="muted small">(over <input type="number" name="bwMbps" min="1" value="${c.bwMbps}" style="width:70px;min-height:28px"> Mbps for <input type="number" name="bwMinutes" min="1" value="${c.bwMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'wg_offline' ? ` <span class="muted small">(no handshake for <input type="number" name="wgMinutes" min="1" value="${c.wgMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'block_spike' ? ` <span class="muted small">(more than <input type="number" name="spikeTimes" min="1.5" step="0.5" value="${c.spikeTimes}" style="width:56px;min-height:28px">× usual)</span>` : ''}${k === 'cert_expiry' ? ` <span class="muted small">(<input type="number" name="certDays" min="1" max="365" value="${c.certDays || 14}" style="width:64px;min-height:28px"> days before)</span>` : ''}${k === 'custom_rule' ? ` <button type="button" class="linkbtn small" id="editRules">Edit my alert rules</button>` : ''}${k === 'new_country' ? ` <span class="muted small">(<select name="newCountryScope" style="min-height:28px"><option value="iot"${c.newCountryScope !== 'all' ? ' selected' : ''}>IoT network only</option><option value="all"${c.newCountryScope === 'all' ? ' selected' : ''}>all devices</option></select>)</span>` : ''}${k === 'weekly_summary' ? ` <span class="muted small">(every <select name="weeklyDay" style="min-height:28px">${DAYS.map((d, i) => `<option value="${i}"${i === c.weeklyDay ? ' selected' : ''}>${d}</option>`).join('')}</select> at <input type="number" name="weeklyHour" min="0" max="23" value="${c.weeklyHour}" style="width:56px;min-height:28px">:00)</span>` : ''}</span></label>`).join('')}
+      ${order.map((k) => `<label class="rule"><input type="checkbox" name="r_${k}"${c.rules?.[k] ? ' checked' : ''}><span>${esc(d.titles[k])}${k === 'client_bw' ? ` <span class="muted small">(over <input type="number" name="bwMbps" min="1" value="${c.bwMbps}" style="width:70px;min-height:28px"> Mbps for <input type="number" name="bwMinutes" min="1" value="${c.bwMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'wg_offline' ? ` <span class="muted small">(no handshake for <input type="number" name="wgMinutes" min="1" value="${c.wgMinutes}" style="width:56px;min-height:28px"> min)</span>` : ''}${k === 'block_spike' ? ` <span class="muted small">(more than <input type="number" name="spikeTimes" min="1.5" step="0.5" value="${c.spikeTimes}" style="width:56px;min-height:28px">× usual)</span>` : ''}${k === 'cert_expiry' ? ` <span class="muted small">(<input type="number" name="certDays" min="1" max="365" value="${c.certDays || 14}" style="width:64px;min-height:28px"> days before)</span>` : ''}${k === 'custom_rule' ? ` <button type="button" class="linkbtn small" id="editRules">Edit my alert rules</button>` : ''}${k === 'new_country' ? ` <span class="muted small">(<select name="newCountryScope" style="min-height:28px"><option value="iot"${c.newCountryScope !== 'all' ? ' selected' : ''}>IoT network only</option><option value="all"${c.newCountryScope === 'all' ? ' selected' : ''}>all devices</option></select>)</span>` : ''}${k === 'new_behaviour' ? ' <span class="muted small">(same devices as the new-country alert; after 3 days of learning)</span>' : ''}${k === 'login_success' ? ` <span class="muted small">(<select name="loginMode" style="min-height:28px"><option value="unusual"${c.loginMode !== 'all' ? ' selected' : ''}>only unusual ones</option><option value="all"${c.loginMode === 'all' ? ' selected' : ''}>every login</option></select>)</span>` : ''}${k === 'weekly_summary' ? ` <span class="muted small">(every <select name="weeklyDay" style="min-height:28px">${DAYS.map((d, i) => `<option value="${i}"${i === c.weeklyDay ? ' selected' : ''}>${d}</option>`).join('')}</select> at <input type="number" name="weeklyHour" min="0" max="23" value="${c.weeklyHour}" style="width:56px;min-height:28px">:00)</span>` : ''}</span></label>`).join('')}
       <label class="rule"><input type="checkbox" name="quietOn"${c.quietOff ? '' : ' checked'}><span>Quiet hours: don’t push from <input type="time" name="quietFrom" value="${esc(c.quietFrom || '23:00')}" style="min-height:28px;width:112px"> to <input type="time" name="quietTo" value="${esc(c.quietTo || '07:00')}" style="min-height:28px"> <span class="muted small">(they are still listed here; urgent alerts such as WAN down are always pushed)</span></span></label>
       <label style="flex-direction:row;align-items:center;gap:8px">Keep notifications for <input type="number" name="keepDays" min="1" max="365" value="${c.keepDays || 7}" style="width:80px"> days</label>
       <div class="actions"><button type="submit" class="btn" style="background:#0369a1;border-color:#0369a1">Save</button><button type="button" class="btn" id="nTest">Send test notification</button><button type="button" class="btn" id="nTestThreat" title="An urgent sample of the high-severity threat alert">Test threat alert</button><button type="button" class="btn" id="nTestZen" title="An urgent sample of the Zenarmor threat alert">Test Zenarmor alert</button><button type="button" class="btn" id="nTestFw" title="A sample of the OPNsense update alert">Test update alert</button><button type="button" class="btn" id="nSum">Preview weekly summary</button></div>
@@ -859,7 +859,7 @@ async function openNotify() {
     const body = { ntfyUrl: fd.get('ntfyUrl').trim(), tgToken: fd.get('tgToken').trim(), tgChat: fd.get('tgChat').trim(), discordUrl: fd.get('discordUrl').trim(),
       rules: Object.fromEntries(order.map((k) => [k, fd.get('r_' + k) === 'on'])),
       bwMbps: +fd.get('bwMbps'), bwMinutes: +fd.get('bwMinutes'), wgMinutes: +fd.get('wgMinutes'), spikeTimes: +fd.get('spikeTimes'),
-      newCountryScope: fd.get('newCountryScope'), weeklyDay: +fd.get('weeklyDay'), weeklyHour: +fd.get('weeklyHour'),
+      newCountryScope: fd.get('newCountryScope'), loginMode: fd.get('loginMode') || 'unusual', weeklyDay: +fd.get('weeklyDay'), weeklyHour: +fd.get('weeklyHour'),
       quietFrom: f.quietFrom.value.trim(), quietTo: f.quietTo.value.trim(), quietOff: fd.get('quietOn') !== 'on', keepDays: +fd.get('keepDays'), certDays: +fd.get('certDays') || 14 };
     try { await post('/api/notify', body); $('#nMsg').innerHTML = '<div class="status ok">Saved.</div>'; }
     catch (err) { $('#nMsg').innerHTML = `<div class="status err">${esc(err.message)}</div>`; }
@@ -885,7 +885,7 @@ $('#bell').addEventListener('click', openNotify);
 R.bell = () => { const b = $('#bellCount'); b.hidden = !S.unread; b.textContent = S.unread > 99 ? '99+' : S.unread; };
 
 // --------------- range / pause ---------------
-function rangeLabel() { return { '1h': 'last hour', '24h': 'last 24 h', '7d': 'last 7 days' }[S.range] || 'live'; }
+function rangeLabel() { return { '1h': 'last hour', '24h': 'last 24 h', '7d': 'last 7 days', '30d': 'last 30 days', '1y': 'last year' }[S.range] || 'live'; }
 async function loadHistory(quiet) {
   if (live()) { S.hist = null; renderAll(); return; }
   if (!quiet) $('#rangeNote').textContent = 'Loading history…';
@@ -925,7 +925,7 @@ $('#pause').addEventListener('click', () => {
   mark('log');
 });
 R.note = () => {
-  $('#rangeNote').textContent = live() ? (S.lastData ? 'Updated ' + ago(S.lastData) : '') : `History · ${rangeLabel()} · stored ${S.hist ? 'up to 7 days' : ''}`;
+  $('#rangeNote').textContent = live() ? (S.lastData ? 'Updated ' + ago(S.lastData) : '') : (S.hist?.longFrom ? `History · ${rangeLabel()} · hourly totals since ${new Date(S.hist.longFrom).toLocaleDateString()}; the log and threats show the last 7 days` : `History · ${rangeLabel()} · stored ${S.hist ? 'up to 7 days' : ''}`);
 };
 function renderAll() { mark('kpis', 'map', 'countries', 'log', 'tops', 'chart', 'threats', 'sankey', 'note', 'ccChip'); }
 

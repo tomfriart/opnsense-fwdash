@@ -30,6 +30,10 @@ services:
       RETENTION_DAYS: "7"      # how long the firewall log, alerts and traffic history are kept
       # host names you open fwdash with (IP addresses always work), e.g. "fwdash.home.lan,dash.example.com"
       ALLOWED_HOSTS: ""
+      # optional: AdGuard Home on the firewall, for the domains each device looks up
+      # ADGUARD_URL: "http://192.168.1.1:3000"
+      # ADGUARD_USER: ""
+      # ADGUARD_PASSWORD: ""
     volumes:
       - ./data:/data           # database and GeoIP files
       - ./static:/static:ro    # the web page (served from here, so UI edits need no rebuild)

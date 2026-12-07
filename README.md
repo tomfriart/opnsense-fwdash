@@ -93,7 +93,9 @@ Open `http://<docker-host>:8084`.
 | `OPNSENSE_URL` | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan` |
 | `OPNSENSE_KEY` / `OPNSENSE_SECRET` | (required) | API key and secret |
 | `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate |
-| `RETENTION_DAYS` | `7` | history kept for log, alerts and traffic (monthly totals: 13 months) |
+| `RETENTION_DAYS` | `7` | full detail kept for log, alerts and traffic. Hourly totals (30 d and 1 y views) are kept 400 days, monthly totals 13 months |
+| `ADGUARD_URL` | (empty) | AdGuard Home on the firewall, e.g. `http://192.168.1.1:3000`: per-device domains and "new today" |
+| `ADGUARD_USER` / `ADGUARD_PASSWORD` | (empty) | the AdGuard Home login |
 | `TZ` | UTC | time zone for quiet hours and reports |
 | `HTTP_PORT` | `8080` | port inside the container |
 | `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |

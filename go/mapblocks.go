@@ -58,7 +58,8 @@ func groupBlockPoints(rows []BlockIP, cc map[string]string, locate func(string) 
 }
 
 func (a *App) handleMapBlocks(w http.ResponseWriter, r *http.Request) {
-	dur, _ := rangeOf(r.URL.Query().Get("range"))
+	rng := r.URL.Query().Get("range")
+	dur, _ := rangeOf(rng)
 	since := time.Now().Add(-dur).UnixMilli()
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
@@ -66,8 +67,13 @@ func (a *App) handleMapBlocks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ready": false, "points": []BlockPoint{}})
 		return
 	}
-	rows, err := a.st.db.QueryContext(ctx, `SELECT src, dst, MAX(cc), COUNT(*) FROM fw
-		WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY src, dst`, since)
+	query := `SELECT src, dst, MAX(cc), COUNT(*) FROM fw
+		WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY src, dst`
+	if isLongRange(rng) { // daily rollup: already the remote side, busiest 1000 a day
+		query = `SELECT remote, remote, MAX(cc), SUM(n) FROM fw_src_d WHERE day>=? GROUP BY remote`
+		since = dayStart(since)
+	}
+	rows, err := a.st.db.QueryContext(ctx, query, since)
 	if err != nil {
 		jsonErr(w, 500, err.Error())
 		return

@@ -160,6 +160,10 @@ func rangeOf(s string) (time.Duration, int64) {
 		return 7 * 24 * time.Hour, 3600
 	case "15m":
 		return 15 * time.Minute, 60
+	case "30d": // from the hourly rollups
+		return 30 * 24 * time.Hour, 6 * 3600
+	case "1y":
+		return 365 * 24 * time.Hour, 24 * 3600
 	}
 	return time.Hour, 60
 }
@@ -179,15 +183,46 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	out := map[string]any{"range": q.Get("range"), "from": since, "to": now.UnixMilli(), "bucket": bucket}
+	// 30 d and 1 y come from the hourly/daily rollups (longhist.go)
+	long := isLongRange(q.Get("range"))
+	Q := map[string]string{
+		"kpiFw":     `SELECT COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0) FROM fw WHERE ts>=?`,
+		"kpiAlerts": `SELECT COALESCE(SUM(sev<>'Low'),0), COALESCE(SUM(sev='High'),0) FROM alerts WHERE ts>=?`,
+		"topSrc":    `SELECT src, MAX(cc), COUNT(*) n FROM fw WHERE ts>=? AND action='block' GROUP BY src ORDER BY n DESC LIMIT 5`,
+		"topPorts":  `SELECT CAST(dport AS TEXT), MAX(proto), COUNT(*) n FROM fw WHERE ts>=? AND action='block' AND dport>0 GROUP BY dport ORDER BY n DESC LIMIT 5`,
+		"topRules":  `SELECT rule, MAX(iface), COUNT(*) n FROM fw WHERE ts>=? AND action='block' GROUP BY rule ORDER BY n DESC LIMIT 5`,
+		"ccBlocks":  `SELECT cc, COUNT(*) FROM fw WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY cc`,
+		"ccBytes":   `SELECT cc, SUM(bytes) FROM countries WHERE ts>=? GROUP BY cc`,
+		"traffic":   `SELECT (ts/?)*? t, iface, SUM(bin), SUM(bout) FROM traffic WHERE ts>=? GROUP BY t, iface ORDER BY t`,
+		"cliTop":    `SELECT ip FROM clients WHERE ts>=? GROUP BY ip ORDER BY SUM(down+up) DESC LIMIT 8`,
+		"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up) FROM clients WHERE ts>=? GROUP BY t, ip`,
+	}
+	daySince := since
+	if long {
+		daySince = dayStart(since)
+		out["longFrom"] = a.st.longFrom(ctx)
+		Q = map[string]string{
+			"kpiFw":     `SELECT COALESCE(SUM(CASE WHEN action='block' THEN n END),0), COALESCE(SUM(CASE WHEN action='pass' THEN n END),0) FROM fw_h WHERE ts>=?`,
+			"kpiAlerts": `SELECT COALESCE(SUM(CASE WHEN sev<>'Low' THEN n END),0), COALESCE(SUM(CASE WHEN sev='High' THEN n END),0) FROM alerts_h WHERE ts>=?`,
+			"topSrc":    `SELECT remote, MAX(cc), SUM(n) t FROM fw_src_d WHERE day>=? GROUP BY remote ORDER BY t DESC LIMIT 5`,
+			"topPorts":  `SELECT CAST(dport AS TEXT), MAX(proto), SUM(n) t FROM fw_port_d WHERE day>=? GROUP BY dport ORDER BY t DESC LIMIT 5`,
+			"topRules":  `SELECT rule, '', SUM(n) t FROM fw_h WHERE ts>=? AND action='block' GROUP BY rule ORDER BY t DESC LIMIT 5`,
+			"ccBlocks":  `SELECT cc, SUM(n) FROM fw_h WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY cc`,
+			"ccBytes":   `SELECT cc, SUM(bytes) FROM countries_h WHERE ts>=? GROUP BY cc`,
+			"traffic":   `SELECT (ts/?)*? t, iface, SUM(bin), SUM(bout) FROM traffic_h WHERE ts>=? GROUP BY t, iface ORDER BY t`,
+			"cliTop":    `SELECT ip FROM clients_h WHERE ts>=? GROUP BY ip ORDER BY SUM(down+up) DESC LIMIT 8`,
+			"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up) FROM clients_h WHERE ts>=? GROUP BY t, ip`,
+		}
+	}
 
 	var blocks, passes, threats, high int64
-	db.QueryRowContext(ctx, `SELECT COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0) FROM fw WHERE ts>=?`, since).Scan(&blocks, &passes)
-	db.QueryRowContext(ctx, `SELECT COALESCE(SUM(sev<>'Low'),0), COALESCE(SUM(sev='High'),0) FROM alerts WHERE ts>=?`+a.mutedSQL(), since).Scan(&threats, &high)
+	db.QueryRowContext(ctx, Q["kpiFw"], since).Scan(&blocks, &passes)
+	db.QueryRowContext(ctx, Q["kpiAlerts"]+a.mutedSQL(), since).Scan(&threats, &high)
 	out["kpi"] = map[string]int64{"blocks": blocks, "passes": passes, "threats": threats, "high": high}
 
-	top := func(query string) []TopItem {
+	top := func(query string, from int64) []TopItem {
 		items := []TopItem{}
-		rows, err := db.QueryContext(ctx, query, since)
+		rows, err := db.QueryContext(ctx, query, from)
 		if err != nil {
 			log.Printf("history: %v", err)
 			return items
@@ -202,9 +237,9 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		return items
 	}
-	out["topSources"] = top(`SELECT src, MAX(cc), COUNT(*) n FROM fw WHERE ts>=? AND action='block' GROUP BY src ORDER BY n DESC LIMIT 5`)
-	out["topPorts"] = top(`SELECT CAST(dport AS TEXT), MAX(proto), COUNT(*) n FROM fw WHERE ts>=? AND action='block' AND dport>0 GROUP BY dport ORDER BY n DESC LIMIT 5`)
-	out["topRules"] = top(`SELECT rule, MAX(iface), COUNT(*) n FROM fw WHERE ts>=? AND action='block' GROUP BY rule ORDER BY n DESC LIMIT 5`)
+	out["topSources"] = top(Q["topSrc"], daySince)
+	out["topPorts"] = top(Q["topPorts"], daySince)
+	out["topRules"] = top(Q["topRules"], since)
 
 	if q.Get("only") == "tops" {
 		writeJSON(w, out)
@@ -219,7 +254,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		return geo[cc]
 	}
-	if rows, err := db.QueryContext(ctx, `SELECT cc, COUNT(*) FROM fw WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY cc`, since); err == nil {
+	if rows, err := db.QueryContext(ctx, Q["ccBlocks"], since); err == nil {
 		for rows.Next() {
 			var cc string
 			var n int64
@@ -228,7 +263,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
-	if rows, err := db.QueryContext(ctx, `SELECT cc, SUM(bytes) FROM countries WHERE ts>=? GROUP BY cc`, since); err == nil {
+	if rows, err := db.QueryContext(ctx, Q["ccBytes"], since); err == nil {
 		for rows.Next() {
 			var cc string
 			var n int64
@@ -247,7 +282,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 	bms := bucket * 1000
 	// interface traffic, bits/s per bucket
 	traffic := map[string][]TrafficSample{}
-	if rows, err := db.QueryContext(ctx, `SELECT (ts/?)*? t, iface, SUM(bin), SUM(bout) FROM traffic WHERE ts>=? GROUP BY t, iface ORDER BY t`, bms, bms, since); err == nil {
+	if rows, err := db.QueryContext(ctx, Q["traffic"], bms, bms, since); err == nil {
 		for rows.Next() {
 			var t, in, o int64
 			var iface string
@@ -260,7 +295,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 
 	// clients: top 8 by volume, each as a series
 	var topIPs []string
-	if rows, err := db.QueryContext(ctx, `SELECT ip FROM clients WHERE ts>=? GROUP BY ip ORDER BY SUM(down+up) DESC LIMIT 8`, since); err == nil {
+	if rows, err := db.QueryContext(ctx, Q["cliTop"], since); err == nil {
 		for rows.Next() {
 			var ip string
 			rows.Scan(&ip)
@@ -273,7 +308,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		isTop[ip] = true
 	}
 	series := map[int64]*ClientSample{}
-	if rows, err := db.QueryContext(ctx, `SELECT (ts/?)*? t, ip, SUM(down), SUM(up) FROM clients WHERE ts>=? GROUP BY t, ip`, bms, bms, since); err == nil {
+	if rows, err := db.QueryContext(ctx, Q["cliSer"], bms, bms, since); err == nil {
 		for rows.Next() {
 			var t, d, u int64
 			var ip string

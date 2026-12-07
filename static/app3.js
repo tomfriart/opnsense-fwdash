@@ -517,3 +517,44 @@ function refreshSchedBox() {
     send({ ...s, enabled: c.checked });
   }; });
 }
+
+// --------------- DNS bypass, top domains, new behaviour (devices) ---------------
+Object.assign(EXTRA_EVENTS, { dnsBypass: (l) => { S.dnsBypass = l || []; mark('devices'); } });
+const extraState3 = extraState;
+extraState = (s) => { extraState3(s); S.dnsBypass = s.dnsBypass || []; };
+const renderDevices4 = R.devices;
+R.devices = () => {
+  renderDevices4();
+  const own = new Set((S.dnsBypass || []).filter((x) => !x.redirected).map((x) => x.ip));
+  $('#devBody').querySelectorAll('tr[data-open-ip]').forEach((tr) => {
+    if (own.has(tr.dataset.openIp)) tr.cells[0].insertAdjacentHTML('beforeend', '<span class="new dnsown" title="Asks an outside DNS server directly, past your firewall’s DNS. Open the device for details.">OWN DNS</span>');
+  });
+};
+const renderDevice4 = renderDevice;
+renderDevice = (d, ipd, m) => {
+  renderDevice4(d, ipd, m);
+  const anchor = [...$('#drawerBody').querySelectorAll('h2')].find((h) => h.textContent.startsWith('Countries it talks to'))?.parentElement;
+  if (!anchor) return;
+  const byp = d.dnsBypass || [], dom = d.domains || {}, nb = d.newBehaviour || [];
+  const dnsHTML = byp.length
+    ? byp.map((x) => `<div class="ev"><span class="tag ${x.redirected ? 'gry' : 'yel'}">${x.redirected ? 'redirected' : 'bypass'}</span><span><span class="mono">${esc(x.resolver)}</span>${x.name ? ' · ' + esc(x.name) : ''} · port ${esc(x.port)}</span><span class="muted small">last ${ago(x.last)}</span></div>`).join('')
+      + `<div class="muted small" style="margin-top:6px;line-height:1.5">${byp.some((x) => !x.redirected) ? 'This device asks an outside DNS server directly, so your DNS filtering does not see those lookups. Browsers and phones do this with “secure DNS” or “private relay”; it can be turned off on the device, or blocked with a firewall rule for ports 53 and 853.' : 'A NAT rule on your firewall sends these lookups to your own DNS anyway.'}</div>`
+    : '<div class="muted small">Uses your firewall’s DNS only (checked every minute in the connection table).</div>';
+  let domHTML;
+  if (!dom.source) {
+    domHTML = '<div class="muted small" style="line-height:1.5">To see the domains this device looks up, connect AdGuard Home: set <span class="mono">ADGUARD_URL</span>, <span class="mono">ADGUARD_USER</span> and <span class="mono">ADGUARD_PASSWORD</span> in docker-compose.yml.</div>';
+  } else {
+    const top = dom.top || [], fresh = dom.newToday || [];
+    domHTML = (top.length ? `<table class="mini-t">${top.map((x) => `<tr><td class="mono small" style="overflow-wrap:anywhere">${esc(x.domain)}</td><td class="num mono">${num(x.n)}</td><td>${x.blocked ? `<span class="tag red" title="Blocked by AdGuard Home">${num(x.blocked)} blocked</span>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No lookups recorded yet.</div>')
+      + `<h2 style="margin:12px 0 6px;font-size:13px">New today · ${num(fresh.length)}</h2>`
+      + (dom.learning ? '<div class="muted small">Collecting a first day of lookups to compare with.</div>'
+        : fresh.length ? `<div class="chips">${fresh.map((x) => `<span class="chip" style="cursor:default" title="first asked ${esc(new Date(x.first).toLocaleTimeString())}"><span class="mono small">${esc(x.domain)}</span>${x.blocked ? ' <span class="tag red">blocked</span>' : ''}</span>`).join('')}</div>` : '<div class="muted small">Nothing new today.</div>');
+  }
+  const nbHTML = nb.length
+    ? nb.map((x) => `<div class="ev"><span class="tag yel">${x.kind === 'asn' ? 'network' : 'service'}</span><span>${esc(x.label)}</span><span class="muted small">${ago(x.first)}</span></div>`).join('')
+    : '<div class="muted small">Nothing new in the last 7 days. A network or service port this device never used before shows up here, after 3 days of learning.</div>';
+  anchor.insertAdjacentHTML('beforebegin', `
+    <div><h2 style="margin-bottom:6px;font-size:14px">DNS</h2>${dnsHTML}</div>
+    <div><h2 style="margin-bottom:6px;font-size:14px">Top domains · 7 days${dom.source ? ' <span class="muted small" style="font-weight:400">from ' + esc(dom.source) + '</span>' : ''}</h2>${domHTML}</div>
+    <div><h2 style="margin-bottom:6px;font-size:14px">New behaviour · 7 days</h2>${nbHTML}</div>`);
+};

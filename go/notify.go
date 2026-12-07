@@ -34,6 +34,7 @@ type NotifySettings struct {
 	NewCountryScope string          `json:"newCountryScope"` // "iot" or "all"
 	WeeklyDay       int             `json:"weeklyDay"`       // 0 = Sunday
 	WeeklyHour      int             `json:"weeklyHour"`
+	LoginMode       string          `json:"loginMode"` // "unusual" (default) or "all": which successful logins notify
 }
 
 func defaultNotify() NotifySettings {
@@ -46,8 +47,9 @@ func defaultNotify() NotifySettings {
 			"login_failed": true, "login_success": false, "cert_expiry": true, "service_down": true,
 			"dhcp_pool": true, "data_limit": true, "custom_rule": true,
 			"zenarmor_threat": true, "zenarmor_down": true, "device_watch": true,
+			"dns_bypass": true, "new_behaviour": true,
 		},
-		NewCountryScope: "iot", WeeklyDay: 1, WeeklyHour: 9,
+		LoginMode: "unusual", NewCountryScope: "iot", WeeklyDay: 1, WeeklyHour: 9,
 		BwMbps: 100, BwMinutes: 2, WgMinutes: 30, SpikeTimes: 3,
 		QuietFrom: "23:00", QuietTo: "07:00", KeepDays: 7, CertDays: 14,
 	}
@@ -70,6 +72,8 @@ var ruleTitles = map[string]string{
 	"weekly_summary":  "Weekly summary",
 	"login_failed":    "A login to OPNsense fails",
 	"login_success":   "Someone logs in to OPNsense",
+	"dns_bypass":      "A device skips your DNS (its own DNS server or encrypted DNS)",
+	"new_behaviour":   "A device uses a network or service it never used before",
 	"cert_expiry":     "A certificate is about to expire or its renewal failed",
 	"service_down":    "An OPNsense service stops",
 	"dhcp_pool":       "A DHCP pool is almost full (90%)",
@@ -148,6 +152,9 @@ func (n *Notifier) Save(cfg NotifySettings) error {
 	}
 	if cfg.NewCountryScope != "all" {
 		cfg.NewCountryScope = "iot"
+	}
+	if cfg.LoginMode != "all" {
+		cfg.LoginMode = "unusual"
 	}
 	if cfg.WeeklyDay < 0 || cfg.WeeklyDay > 6 {
 		cfg.WeeklyDay = 1

@@ -56,6 +56,9 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
+	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema); err != nil {
+		return nil, err
+	}
 	s := &Store{db: db, fwCh: make(chan FwEvent, 20000), retention: retention}
 	s.backfillDaily()
 	s.notifKeep.Store(7)
@@ -122,6 +125,7 @@ func (s *Store) Run(ctx context.Context) {
 
 func (s *Store) purge() {
 	cut := time.Now().Add(-s.retention).UnixMilli()
+	s.purgeLong()
 	for _, t := range []string{"fw", "alerts", "traffic", "clients", "countries", "peers", "gw"} {
 		if _, err := s.db.Exec(`DELETE FROM `+t+` WHERE ts < ?`, cut); err != nil {
 			log.Printf("store purge %s: %v", t, err)

@@ -53,9 +53,13 @@ func main() {
 	opn := NewOPN(base, key, secret, env("OPNSENSE_INSECURE_TLS", "false") == "true")
 	app := NewApp(opn, geo, st, hub)
 	app.notif = NewNotifier(st, hub)
+	if u := os.Getenv("ADGUARD_URL"); u != "" {
+		app.ag = NewOPN(firewallURL(u), os.Getenv("ADGUARD_USER"), os.Getenv("ADGUARD_PASSWORD"), env("OPNSENSE_INSECURE_TLS", "false") == "true")
+	}
 
 	storeDone := make(chan struct{})
 	go func() { st.Run(ctx); close(storeDone) }()
+	go st.RollupLoop(ctx)
 	app.Start(ctx)
 
 	srv := &http.Server{

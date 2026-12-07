@@ -381,6 +381,7 @@ type Conn struct {
 	BytesOut int64  `json:"bytesOut"` // from the initiator
 	BytesIn  int64  `json:"bytesIn"`
 	Rule     string `json:"rule"`
+	NatAddr  string `json:"natAddr,omitempty"` // the address pf translated to (port forwards, redirects)
 	CC       string `json:"cc,omitempty"`
 	Org      string `json:"org,omitempty"`
 	Host     string `json:"host,omitempty"`
@@ -402,6 +403,7 @@ func ParseStates(b []byte) ([]Conn, error) {
 			Age   string  `json:"age"`
 			Bytes []int64 `json:"bytes"`
 			Descr string  `json:"descr"`
+			Nat   *string `json:"nat_addr"`
 		} `json:"rows"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -410,6 +412,9 @@ func ParseStates(b []byte) ([]Conn, error) {
 	out := []Conn{}
 	for _, x := range r.Rows {
 		c := Conn{ID: x.ID, Proto: strings.ToUpper(x.Proto), Dir: x.Dir, Src: x.Src, Sport: x.Sport, Dst: x.Dst, Dport: x.Dport, State: x.State, Age: x.Age, Rule: x.Descr}
+		if x.Nat != nil {
+			c.NatAddr = *x.Nat
+		}
 		if len(x.Bytes) == 2 {
 			c.BytesOut, c.BytesIn = x.Bytes[0], x.Bytes[1]
 		}
@@ -560,6 +565,15 @@ func (a *App) pollLogins(ctx context.Context) error {
 	if len(list) == 0 {
 		return nil
 	}
+	known := a.knownLogins()
+	if len(known) == 0 { // learn what is usual from the logins already judged
+		for _, l := range list {
+			if l.OK && (last == 0 || l.TS <= last) {
+				known.add(l)
+			}
+		}
+		a.saveKnownLogins(known)
+	}
 	if last == 0 { // first run: remember, do not notify about old logins
 		a.st.SetSetting("lastLoginTS", strconv.FormatInt(list[0].TS, 10))
 		return nil
@@ -577,13 +591,67 @@ func (a *App) pollLogins(ctx context.Context) error {
 		case !l.OK && !l.Fallback:
 			a.notif.Fire("login_failed", key, "Failed login to OPNsense", fmt.Sprintf("User %s failed to log in to %s from %s", l.User, l.Service, l.From), false)
 		case l.OK:
-			a.notif.Fire("login_success", key, "Login to OPNsense", fmt.Sprintf("User %s logged in to %s from %s", l.User, l.Service, l.From), false)
+			why := known.unusual(l)
+			known.add(l)
+			if why == "" && a.notif.Settings().LoginMode != "all" {
+				continue // a usual login: only noted on the page
+			}
+			body := fmt.Sprintf("User %s logged in to %s from %s", l.User, l.Service, l.From)
+			if why != "" {
+				body += ".\nUnusual: " + why + "."
+			}
+			a.notif.Fire("login_success", key, "Login to OPNsense", body, why != "")
 		}
 	}
+	a.saveKnownLogins(known)
 	if newest > last {
 		a.st.SetSetting("lastLoginTS", strconv.FormatInt(newest, 10))
 	}
 	return nil
+}
+
+// loginHabits remembers, per user, the services and addresses that user
+// logs in with. A successful login is "unusual" when one of them is new or
+// it happens at night (00:00-06:00).
+type loginHabits map[string]map[string]bool // user -> "svc:WebGui", "from:1.2.3.4"
+
+func (k loginHabits) add(l Login) {
+	if k[l.User] == nil {
+		k[l.User] = map[string]bool{}
+	}
+	k[l.User]["svc:"+l.Service] = true
+	k[l.User]["from:"+l.From] = true
+}
+
+func (k loginHabits) unusual(l Login) string {
+	var why []string
+	switch {
+	case k[l.User] == nil:
+		why = append(why, "first login by this user")
+	default:
+		if !k[l.User]["svc:"+l.Service] {
+			why = append(why, "first login by "+l.User+" to "+l.Service)
+		}
+		if !k[l.User]["from:"+l.From] {
+			why = append(why, "first login by "+l.User+" from "+l.From)
+		}
+	}
+	if h := time.UnixMilli(l.TS).Hour(); h < 6 {
+		why = append(why, "at night ("+time.UnixMilli(l.TS).Format("15:04")+")")
+	}
+	return strings.Join(why, ", ")
+}
+
+func (a *App) knownLogins() loginHabits {
+	k := loginHabits{}
+	json.Unmarshal([]byte(a.st.Setting("loginHabits")), &k)
+	return k
+}
+
+func (a *App) saveKnownLogins(k loginHabits) {
+	if b, err := json.Marshal(k); err == nil {
+		a.st.SetSetting("loginHabits", string(b))
+	}
 }
 
 // ---------- 5. certificates ----------

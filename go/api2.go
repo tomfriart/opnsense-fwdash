@@ -101,6 +101,9 @@ func (a *App) handleDevice(w http.ResponseWriter, r *http.Request) {
 		rows.Close()
 	}
 	out["dests"] = dests
+	out["dnsBypass"] = a.dnsBypassList(ipS)
+	out["newBehaviour"] = a.newBehaviourList(ipS)
+	out["domains"] = a.topDomains(ctx, ipS)
 
 	type cc struct {
 		CC        string `json:"cc"`
