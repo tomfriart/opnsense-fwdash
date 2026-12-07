@@ -127,6 +127,10 @@ func (a *App) Routes(static http.Handler) *http.ServeMux {
 			jsonErr(w, 405, "POST only")
 			return
 		}
+		if r.URL.Query().Get("kind") == "firmware" {
+			writeJSON(w, map[string]string{"sent": a.notif.TestFirmware()})
+			return
+		}
 		if r.URL.Query().Get("kind") == "zenarmor" {
 			writeJSON(w, map[string]string{"sent": a.notif.TestZenarmor()})
 			return

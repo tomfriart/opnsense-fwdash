@@ -118,6 +118,9 @@ R.opn = () => {
       <dt>Version</dt><dd class="mono">${esc(f.version)}</dd>
       <dt>Updates</dt><dd>${upd ? `<span class="tag yel">${esc(f.message)}</span>` : `<span class="tag grn">Up to date</span>`}</dd>
       ${f.needsReboot ? '<dt>Reboot</dt><dd><span class="tag red">Reboot needed</span></dd>' : ''}
+      ${upd && (f.packages || []).length ? `<dt>Packages</dt><dd class="small"><details${f.packages.length <= 6 ? ' open' : ''}><summary>${f.packages.length} package${f.packages.length > 1 ? 's' : ''}${f.updateReboots ? ' · <b style="color:#fbbf24">reboots</b>' : ''}</summary>
+        ${f.packages.map((p) => `<div class="mono">${esc(p.name)} <span class="muted">${p.kind === 'upgrade' || p.kind === 'downgrade' ? esc(p.from) + ' → ' + esc(p.to) : p.kind === 'remove' ? esc(p.from) + ' (removed)' : esc(p.to) + ' (' + esc(p.kind) + ')'}</span></div>`).join('')}</details></dd>` : ''}
+      ${f.major ? `<dt>Major upgrade</dt><dd><span class="tag yel">${esc(f.major)} available</span></dd>` : ''}
       <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd></dl>` : '<div class="empty">Waiting…</div>';
   const c = S.configs || [];
   $('#cfgList').innerHTML = c.length ? c.slice(0, 10).map((x) => `<div class="ev"><span class="mono muted" title="${esc(new Date(x.ts).toLocaleString())}">${ago(x.ts)}</span><span title="${esc(x.desc)}">${esc(x.desc)}</span><span class="muted small">${esc((x.user || '').split('@')[0])}</span></div>`).join('')

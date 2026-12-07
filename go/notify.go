@@ -315,6 +315,13 @@ func (n *Notifier) Test() string {
 	return n.deliver(n.Settings(), "fwdash test", "Notifications from fwdash are working.", false)
 }
 
+// TestFirmware sends a sample of the OPNsense update alert, urgent like a real one.
+func (n *Notifier) TestFirmware() string {
+	fw := Firmware{Message: "TEST — There are 2 updates available, total download size is 61.2MiB.", UpdateReboots: true,
+		Packages: []FwPkg{{Name: "opnsense", Kind: "upgrade", From: "26.7.10_2", To: "26.7.11"}, {Name: "openssl", Kind: "upgrade", From: "3.5.10", To: "3.5.11"}}}
+	return n.deliver(n.Settings(), "[TEST] OPNsense update available (now 26.7.10)", fw.UpdateText()+"\nThis is a sample; nothing happened.", true)
+}
+
 // TestZenarmor sends a sample of the Zenarmor threat alert, urgent like a real one.
 func (n *Notifier) TestZenarmor() string {
 	return n.deliver(n.Settings(), "[TEST] Zenarmor: threat detected",
