@@ -68,3 +68,23 @@ func TestRecentlyNotifiedSurvivesRestart(t *testing.T) {
 		t.Fatalf("a different alert was suppressed: %d", c)
 	}
 }
+
+func TestValidNtfy(t *testing.T) {
+	for s, want := range map[string]bool{
+		"https://ntfy.sh/my-topic_1":         true,
+		"http://192.168.1.20:8080/alerts":    true,
+		"https://user:pw@ntfy.example/topic": true,
+		"https://ntfy.sh/":                   false,
+		"https://ntfy.sh/a/b":                false,
+		"https://ntfy.sh/topic?x=1":          false,
+		"http://127.0.0.1:8080/api":          false,
+		"http://localhost/topic":             false,
+		"http://169.254.169.254/latest":      false,
+		"ftp://ntfy.sh/topic":                false,
+		"http://[::1]/topic":                 false,
+	} {
+		if validNtfy(s) != want {
+			t.Errorf("validNtfy(%q) = %v, want %v", s, !want, want)
+		}
+	}
+}

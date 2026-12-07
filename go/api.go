@@ -573,6 +573,9 @@ func (a *App) handleNotify(w http.ResponseWriter, r *http.Request) {
 		if cfg.DiscordURL != "" {
 			cfg.DiscordURL = "••••••"
 		}
+		if cfg.NtfyURL != "" {
+			cfg.NtfyURL = "••••••" // the topic name is what protects it
+		}
 		writeJSON(w, map[string]any{"settings": cfg, "titles": ruleTitles, "recent": a.st.Notifications(0, 30), "total": a.st.CountNotifications()})
 	case "POST":
 		var cfg NotifySettings
@@ -585,6 +588,9 @@ func (a *App) handleNotify(w http.ResponseWriter, r *http.Request) {
 		}
 		if cfg.DiscordURL == "••••••" {
 			cfg.DiscordURL = a.notif.Settings().DiscordURL
+		}
+		if cfg.NtfyURL == "••••••" {
+			cfg.NtfyURL = a.notif.Settings().NtfyURL
 		}
 		if err := a.notif.Save(cfg); err != nil {
 			jsonErr(w, 400, err.Error())

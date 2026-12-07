@@ -811,7 +811,7 @@ async function openNotify() {
     </section>
     <form id="nForm" class="form" style="border-top:1px solid var(--line);padding-top:16px">
       <h2 style="font-size:14px">Send to</h2>
-      <label>ntfy topic URL<input type="url" name="ntfyUrl" value="${esc(c.ntfyUrl)}" placeholder="https://ntfy.sh/your-secret-topic"></label>
+      <label>ntfy topic URL<input type="text" name="ntfyUrl" value="${esc(c.ntfyUrl || '')}" placeholder="https://ntfy.sh/your-secret-topic" autocomplete="off"></label>
       <label>Telegram bot token (optional)<input type="text" name="tgToken" value="${esc(c.tgToken)}" placeholder="123456:ABC…" autocomplete="off"></label>
       <label>Telegram chat ID<input type="text" name="tgChat" value="${esc(c.tgChat)}" placeholder="e.g. 123456789"></label>
       <label>Discord webhook URL (optional)<input type="text" name="discordUrl" value="${esc(c.discordUrl || '')}" placeholder="https://discord.com/api/webhooks/…" autocomplete="off"><span class="muted small">In Discord: channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL</span></label>

@@ -298,13 +298,8 @@ func (a *App) handleExport(w http.ResponseWriter, r *http.Request) {
 		if head[2] == "name" {
 			rec[2] = names[rec[1]]
 		}
-		// guard against formula injection when opened in a spreadsheet
 		for i, s := range rec {
-			if s != "" && strings.ContainsRune("=+-@", rune(s[0])) && net.ParseIP(s) == nil {
-				if _, err := strconv.ParseFloat(s, 64); err != nil {
-					rec[i] = "'" + s
-				}
-			}
+			rec[i] = csvSafe(s)
 		}
 		cw.Write(rec)
 	}
@@ -357,4 +352,17 @@ func (a *App) handleNotifyDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"ok": true, "total": a.st.CountNotifications()})
+}
+
+// csvSafe guards against formula injection when the export is opened in a
+// spreadsheet: device names come from DHCP, so a device could call itself
+// "=HYPERLINK(...)". Numbers and IP addresses are left alone.
+func csvSafe(s string) string {
+	if s == "" || !strings.ContainsRune("=+-@\t\r", rune(s[0])) || net.ParseIP(s) != nil {
+		return s
+	}
+	if _, err := strconv.ParseFloat(s, 64); err == nil {
+		return s
+	}
+	return "'" + s
 }

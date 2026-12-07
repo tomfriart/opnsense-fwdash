@@ -15,3 +15,20 @@ func TestFirewallURL(t *testing.T) {
 		}
 	}
 }
+
+func TestCSVSafe(t *testing.T) {
+	for in, want := range map[string]string{
+		"=HYPERLINK(\"x\")": "'=HYPERLINK(\"x\")",
+		"@SUM(A1)":          "'@SUM(A1)",
+		"+cmd":              "'+cmd",
+		"\t=1+1":            "'\t=1+1",
+		"-12.5":             "-12.5",
+		"living":            "living",
+		"2001:db8::1":       "2001:db8::1",
+		"":                  "",
+	} {
+		if got := csvSafe(in); got != want {
+			t.Errorf("csvSafe(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

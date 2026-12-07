@@ -152,3 +152,41 @@ func TestCustomRuleNets(t *testing.T) {
 		t.Fatal("empty condition must match anything")
 	}
 }
+
+func TestRedactDiffMore(t *testing.T) {
+	in := []string{
+		"+        <otp_seed>JBSWY3DPEHPK3PXP</otp_seed>",
+		"-      <ldap_bindpw>hunter2</ldap_bindpw>",
+		"+    <pre-shared-key>S3cretPSK</pre-shared-key>",
+		"     <tls>dGxzLWtleS1ib2R5</tls>",
+		"+  <rocommunity>publicish</rocommunity>",
+		"+  <pppoe-password type=\"base64\">cHBwb2U=</pppoe-password>",
+		"+  <privkey>",
+		"+    MULTILINEKEYPART1",
+		"+    MULTILINEKEYPART2",
+		"+  </privkey><descr>after</descr>",
+		"+  <key/>",
+		"     <descr>hello world</descr>",
+		"+    <if>vlan0.20</if>",
+		"@@ -10,7 +10,7 @@",
+	}
+	out := redactDiff(append([]string{}, in...))
+	for _, l := range out[:10] {
+		for _, s := range []string{"JBSWY", "hunter2", "S3cret", "dGxz", "publicish", "cHBwb2U", "MULTILINE"} {
+			if strings.Contains(l, s) {
+				t.Fatalf("secret %q not redacted: %s", s, l)
+			}
+		}
+	}
+	if !strings.Contains(out[9], "<descr>after</descr>") || !strings.HasPrefix(out[9], "+") {
+		t.Fatalf("text after a multi-line secret lost: %q", out[9])
+	}
+	for i := 10; i < len(in); i++ {
+		if out[i] != in[i] {
+			t.Fatalf("harmless line changed: %q -> %q", in[i], out[i])
+		}
+	}
+	if out[0] != "+        <otp_seed>"+hidden+"</otp_seed>" {
+		t.Fatalf("unexpected form: %q", out[0])
+	}
+}

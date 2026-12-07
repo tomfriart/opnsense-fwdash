@@ -1030,12 +1030,50 @@ func htmlUnescape(s string) string {
 	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#039;", "'", "&#39;", "'", "&amp;", "&").Replace(s)
 }
 
-// redactDiff hides secrets that config.xml keeps (keys, passwords, hashes).
-var secretTag = regexp.MustCompile(`(?i)<((?:[a-z_]*)(?:password|passwd|secret|psk|prv|privkey|private_?key|apikey|api_key|key|token|hash|authkey|crt|ca|csr)[a-z_]*)>([^<]+)</`)
+// redactDiff hides secrets that config.xml keeps (keys, passwords, hashes,
+// 2FA seeds, pre-shared keys, SNMP communities, ...). It errs on the side of
+// hiding too much: a tag whose name contains any of the words below has its
+// value replaced, also when the value runs over several lines.
+var secretTag = regexp.MustCompile(`(?i)<([a-z0-9_.:-]*(?:pass|pw|secret|psk|shared|prv|priv|key|token|hash|seed|otp|tls|community|crt|cert|ca|csr|auth|salt|cookie|sig)[a-z0-9_.:-]*)(?:\s[^>]*)?>`)
+
+const hidden = "••••••"
 
 func redactDiff(lines []string) []string {
+	open := "" // a secret tag whose value continues on the next lines
 	for i, l := range lines {
-		lines[i] = secretTag.ReplaceAllString(l, "<$1>••••••</")
+		prefix, body := "", l
+		if l != "" && (l[0] == '+' || l[0] == '-' || l[0] == ' ') {
+			prefix, body = l[:1], l[1:]
+		}
+		var out strings.Builder
+		for body != "" {
+			if open != "" {
+				end := strings.Index(strings.ToLower(body), "</"+open)
+				if end < 0 { // the rest of this line is still the secret
+					if strings.TrimSpace(body) != "" {
+						out.WriteString(hidden)
+					}
+					break
+				}
+				if strings.TrimSpace(body[:end]) != "" {
+					out.WriteString(hidden)
+				}
+				body = body[end:]
+				open = ""
+				continue
+			}
+			m := secretTag.FindStringSubmatchIndex(body)
+			if m == nil {
+				out.WriteString(body)
+				break
+			}
+			out.WriteString(body[:m[1]])
+			if !strings.HasSuffix(body[:m[1]], "/>") { // <key/> is empty
+				open = strings.ToLower(body[m[2]:m[3]])
+			}
+			body = body[m[1]:]
+		}
+		lines[i] = prefix + out.String()
 	}
 	return lines
 }

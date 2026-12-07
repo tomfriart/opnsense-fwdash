@@ -6,6 +6,14 @@ services:
     image: fwdash:local
     container_name: fwdash
     restart: unless-stopped
+    # hardening: runs as a normal user (65532) from a read-only image with no extra Linux rights
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     ports:
       - "8084:8080"            # web UI on http://<docker-host>:8084
     environment:

@@ -10,5 +10,5 @@ COPY --from=build /fwdash /fwdash
 COPY static/ /static/
 ENV DATA_DIR=/data STATIC_DIR=/static HTTP_PORT=8080
 EXPOSE 8080
-USER 0
+USER nonroot:nonroot
 ENTRYPOINT ["/fwdash"]

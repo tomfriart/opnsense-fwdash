@@ -80,6 +80,7 @@ git clone <this repo> fwdash && cd fwdash
 cp docker-compose.example.yml docker-compose.yml
 # edit docker-compose.yml: OPNSENSE_URL, OPNSENSE_KEY, OPNSENSE_SECRET, TZ
 chmod 600 docker-compose.yml   # it contains your API secret
+mkdir -p data && sudo chown 65532:65532 data   # the container runs as user 65532, not root
 docker compose up -d --build
 ```
 

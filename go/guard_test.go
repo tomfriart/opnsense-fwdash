@@ -39,3 +39,16 @@ func TestGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestGuardNoFraming(t *testing.T) {
+	g := newGuard(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }), "")
+	for _, host := range []string{"192.168.1.248:8084", "evil.example"} { // also on refused requests
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Host = host
+		g.ServeHTTP(w, r)
+		if w.Header().Get("X-Frame-Options") != "DENY" || w.Header().Get("Content-Security-Policy") != "frame-ancestors 'none'" {
+			t.Fatalf("framing headers missing: %v", w.Header())
+		}
+	}
+}

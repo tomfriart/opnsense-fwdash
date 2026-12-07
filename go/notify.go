@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -156,11 +158,8 @@ func (n *Notifier) Save(cfg NotifySettings) error {
 	if cfg.DiscordURL != "" && !validDiscord(cfg.DiscordURL) {
 		return fmt.Errorf("Discord webhook must look like https://discord.com/api/webhooks/…")
 	}
-	if cfg.NtfyURL != "" {
-		u, err := url.Parse(cfg.NtfyURL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-			return fmt.Errorf("ntfy URL must be an http(s) URL")
-		}
+	if cfg.NtfyURL != "" && !validNtfy(cfg.NtfyURL) {
+		return fmt.Errorf("ntfy URL must look like https://ntfy.sh/your-topic: a server and one topic name, nothing else")
 	}
 	b, _ := json.Marshal(cfg)
 	if err := n.st.SetSetting("notify", string(b)); err != nil {
@@ -450,4 +449,24 @@ func repeatWindow(rule string) time.Duration {
 		return 24 * time.Hour
 	}
 	return 30 * time.Minute
+}
+
+var ntfyTopic = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,64}$`)
+
+// validNtfy accepts only a topic URL (server + one topic name), so the
+// setting cannot be used to make fwdash post to arbitrary pages, and refuses
+// addresses of the container itself and cloud metadata services.
+func validNtfy(s string) bool {
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || !ntfyTopic.MatchString(u.Path) {
+		return false
+	}
+	h := strings.ToLower(u.Hostname())
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return false
+	}
+	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast()) {
+		return false
+	}
+	return true
 }

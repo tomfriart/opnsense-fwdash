@@ -41,6 +41,13 @@ func (g *guard) hostOK(hostport string) bool {
 }
 
 func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// never inside a frame of another site: a hidden frame could trick clicks
+	// (clickjacking), which the cross-site write check below cannot see
+	h := w.Header()
+	h.Set("X-Frame-Options", "DENY")
+	h.Set("Content-Security-Policy", "frame-ancestors 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
 	if !g.hostOK(r.Host) {
 		http.Error(w, "fwdash: unknown host name "+hostOnly(r.Host)+". Open fwdash by its IP address, or add this name to ALLOWED_HOSTS in docker-compose.yml.", http.StatusMisdirectedRequest)
 		return
