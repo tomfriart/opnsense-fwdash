@@ -609,3 +609,51 @@ Object.assign(EXTRA_EVENTS, {
 });
 loadPinned();
 setInterval(loadPinned, 60000);
+
+// --------------- compare stored configuration versions ---------------
+const cmpWhen = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+async function openCompare() {
+  openDrawer(`<div class="head"><div><div class="muted small">OPNsense configuration</div><h1 style="font-size:18px">Compare versions</h1></div>${closeBtn}</div><div id="cmpBody" class="muted">Loading…</div>`);
+  let snaps;
+  try { snaps = await api('/api/config/snapshots'); } catch (e) { $('#cmpBody').innerHTML = `<div class="status err">${esc(e.message)}</div>`; return; }
+  if (snaps.length < 2) {
+    $('#cmpBody').innerHTML = `<div class="empty">fwdash keeps a copy each time the configuration changes. ${snaps.length ? 'There is one copy so far' : 'There are no copies yet'}, and comparing needs two.</div>`;
+    return;
+  }
+  const opt = (s) => `<option value="${s.ts}">${esc(cmpWhen(s.ts))}${s.user ? ' · ' + esc(s.user.split('@')[0]) : ''}${s.desc ? ' · ' + esc(s.desc) : ''}</option>`;
+  const opts = snaps.map(opt).join('');
+  $('#cmpBody').outerHTML = `<div class="cmpctl"><label class="small muted">From<select id="cmpFrom">${opts}</select></label><label class="small muted">To<select id="cmpTo">${opts}</select></label></div>
+    <div id="cmpOut"></div>
+    <p class="muted small" style="margin:0;line-height:1.5">fwdash keeps a copy each time the configuration changes, for up to 400 days. Passwords, keys and certificates are not stored; a changed one shows as “(secret) changed”.</p>`;
+  const dayAgo = snaps.find((s) => s.ts <= snaps[0].ts - 864e5) || snaps[snaps.length - 1];
+  $('#cmpFrom').value = String(dayAgo.ts === snaps[0].ts ? snaps[1].ts : dayAgo.ts);
+  $('#cmpTo').value = String(snaps[0].ts);
+  $('#cmpFrom').onchange = $('#cmpTo').onchange = runCompare;
+  runCompare();
+}
+function cmpRow(c) {
+  const sign = c.kind === 'add' ? '+' : c.kind === 'del' ? '−' : '~';
+  const what = `${c.item ? '<b>' + esc(c.item) + '</b>' : ''}${c.item && c.field ? ' · ' : ''}${esc(c.field || '')}`;
+  let tail = '';
+  if (c.kind === 'add') tail = ' <span class="muted">added</span>';
+  else if (c.kind === 'del') tail = ' <span class="muted">removed</span>';
+  else if (!c.old && !c.new) tail = ' <span class="muted">changed</span>';
+  const vals = c.kind === 'mod' && (c.old || c.new) ? `<div class="mono small"><span class="o">${esc(c.old || '(empty)')}</span> → <span class="n">${esc(c.new || '(empty)')}</span></div>` : '';
+  return `<div class="cmprow ${c.kind}"><span class="k">${sign}</span><div style="min-width:0;overflow-wrap:anywhere">${what}${tail}${vals}</div></div>`;
+}
+async function runCompare() {
+  let from = +$('#cmpFrom').value, to = +$('#cmpTo').value;
+  if (from > to) [from, to] = [to, from];
+  const out = $('#cmpOut');
+  if (from === to) { out.innerHTML = '<div class="empty">Pick two different versions.</div>'; return; }
+  out.innerHTML = '<div class="muted small">Comparing…</div>';
+  let d;
+  try { d = await api(`/api/config/compare?from=${from}&to=${to}`); } catch (e) { out.innerHTML = `<div class="status err">${esc(e.message)}</div>`; return; }
+  if (!d.changes.length) { out.innerHTML = '<div class="empty">No differences.</div>'; return; }
+  const groups = new Map();
+  for (const c of d.changes) { if (!groups.has(c.section)) groups.set(c.section, { imp: c.important, list: [] }); groups.get(c.section).list.push(c); }
+  out.innerHTML = `<div class="muted small">${num(d.total)} change${d.total > 1 ? 's' : ''} between ${esc(cmpWhen(from))} and ${esc(cmpWhen(to))}${d.total > d.changes.length ? ` · first ${num(d.changes.length)} shown` : ''}</div>`
+    + [...groups].map(([sec, g]) => `<div class="cmpsec"><h2>${esc(sec)} <span class="muted small" style="font-weight:400">${g.list.length}</span>${g.imp ? ' <span class="tag red">watched</span>' : ''}</h2>
+      ${g.list.slice(0, 200).map(cmpRow).join('')}${g.list.length > 200 ? `<div class="muted small">… ${g.list.length - 200} more</div>` : ''}</div>`).join('');
+}
+$('#cfgCompare').addEventListener('click', openCompare);

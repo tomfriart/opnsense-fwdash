@@ -42,7 +42,7 @@ func defaultNotify() NotifySettings {
 		Rules: map[string]bool{
 			"threat_high": true, "new_device": true, "client_bw": true,
 			"wan_down": true, "block_spike": false, "wg_offline": false,
-			"new_country": true, "config_change": true, "firmware_update": true,
+			"new_country": true, "config_change": true, "config_drift": true, "conn_lost": true, "firmware_update": true,
 			"crowdsec_ban": false, "weekly_summary": true,
 			"login_failed": true, "login_success": false, "cert_expiry": true, "service_down": true,
 			"dhcp_pool": true, "data_limit": true, "custom_rule": true,
@@ -64,6 +64,8 @@ var ruleTitles = map[string]string{
 	"wg_offline":      "WireGuard peer goes offline",
 	"new_country":     "A device talks to a country it never contacted before",
 	"config_change":   "The OPNsense configuration changes",
+	"conn_lost":       "fwdash loses its connection to OPNsense or AdGuard, or was not running",
+	"config_drift":    "Important settings change (IDS, firewall rules, port forwards, aliases, users, admin access, WireGuard)",
 	"firmware_update": "An OPNsense update is available",
 	"crowdsec_ban":    "CrowdSec bans an IP",
 	"zenarmor_threat": "Zenarmor detects malware, phishing or similar (not parked or new domains)",

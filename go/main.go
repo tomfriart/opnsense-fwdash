@@ -28,6 +28,9 @@ func main() {
 	if base == "" || key == "" || secret == "" {
 		log.Fatal("OPNSENSE_URL (or OPNSENSE_HOST), OPNSENSE_KEY and OPNSENSE_SECRET must be set")
 	}
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		os.Exit(healthcheck())
+	}
 	dataDir := env("DATA_DIR", "/data")
 	staticDir := env("STATIC_DIR", "/static")
 	days, _ := strconv.Atoi(env("RETENTION_DAYS", "7"))
@@ -53,6 +56,7 @@ func main() {
 	opn := NewOPN(base, key, secret, env("OPNSENSE_INSECURE_TLS", "false") == "true")
 	app := NewApp(opn, geo, st, hub)
 	app.notif = NewNotifier(st, hub)
+	app.dataDir = dataDir
 	if u := os.Getenv("ADGUARD_URL"); u != "" {
 		app.ag = NewOPN(firewallURL(u), os.Getenv("ADGUARD_USER"), os.Getenv("ADGUARD_PASSWORD"), env("OPNSENSE_INSECURE_TLS", "false") == "true")
 	}
@@ -98,4 +102,19 @@ func firewallURL(s string) string {
 		s = "https://" + s
 	}
 	return s
+}
+
+// healthcheck is run by Docker inside the container: exit 0 when the web
+// server answers.
+func healthcheck() int {
+	c := &http.Client{Timeout: 4 * time.Second}
+	resp, err := c.Get("http://127.0.0.1:" + env("HTTP_PORT", "8080") + "/api/health")
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return 1
+	}
+	return 0
 }

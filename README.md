@@ -23,6 +23,12 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
   DHCP pool usage, temperature, services (with restart), firmware updates, certificate expiry,
   logins, configuration changes with a diff view
+- **Configuration history**: fwdash keeps its own copy of the OPNsense configuration each time it
+  changes (up to 400 days, secrets not stored) and compares any two versions by section, item and
+  field; an urgent alert when IDS settings, firewall rules, port forwards, aliases, users, admin
+  access or WireGuard change
+- **Connection watch**: an alert when fwdash cannot reach OPNsense or AdGuard for 5 minutes, and
+  after a restart if fwdash itself was down; a Docker healthcheck
 - **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
 - **Zenarmor**: engine health, threats detected / blocked, threat categories, top apps and hosts;
   alerts for malware or phishing detections and when Zenarmor stops or goes into bypass
@@ -124,6 +130,9 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
   World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
 - One container per firewall: each has its own data folder and port.
+- The configuration copies are in `configs/` in the data folder. Passwords, keys and certificates
+  are replaced by a short fingerprint before saving, so a change to them is still noticed. The API
+  user needs the **Diagnostics: Configuration History** privilege to download the configuration.
 
 ## Development
 

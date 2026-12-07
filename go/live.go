@@ -50,11 +50,14 @@ type countryMinute struct {
 }
 
 type App struct {
-	opn   *OPN
-	geo   *Geo
-	st    *Store
-	hub   *Hub
-	notif *Notifier
+	dataDir string
+	linkMu  sync.Mutex
+	links   map[string]*linkState
+	opn     *OPN
+	geo     *Geo
+	st      *Store
+	hub     *Hub
+	notif   *Notifier
 
 	mu          sync.RWMutex
 	ifnames     map[string]string // device -> description (vlan0.20 -> WAN)
@@ -152,13 +155,18 @@ func (a *App) Start(ctx context.Context) {
 	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
 	go a.ticker(ctx)
 	a.startExtras(ctx)
+	go a.watchLinks(ctx)
 	a.startMore(ctx)
 }
 
 func (a *App) every(ctx context.Context, name string, d time.Duration, fn func(context.Context) error) {
 	for {
-		if err := fn(ctx); err != nil && ctx.Err() == nil {
+		err := fn(ctx)
+		if err != nil && ctx.Err() == nil {
 			log.Printf("%s: %v", name, err)
+		}
+		if link, ok := linkPollers[name]; ok && ctx.Err() == nil {
+			a.linkResult(link, err)
 		}
 		select {
 		case <-ctx.Done():

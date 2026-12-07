@@ -1813,6 +1813,8 @@ func (a *App) moreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/conns/kill", a.handleKillConn)
 	mux.HandleFunc("/api/service", a.handleService)
 	mux.HandleFunc("/api/config/diff", a.handleConfigDiff)
+	mux.HandleFunc("/api/config/snapshots", a.handleSnapshots)
+	mux.HandleFunc("/api/config/compare", a.handleCompare)
 	mux.HandleFunc("/api/monthly", a.handleMonthly)
 	mux.HandleFunc("/api/limit", a.handleLimit)
 	mux.HandleFunc("/api/rules/custom", a.handleCustomRules)

@@ -281,3 +281,13 @@ table.conns td:first-child .muted{white-space:nowrap;overflow:hidden;text-overfl
 .pinhead{color:var(--soft);margin:4px 2px 2px;text-transform:uppercase;letter-spacing:.04em;font-size:10.5px}
 .th.pinned{border-color:#fb718566;background:color-mix(in srgb,#fb7185 7%,var(--bg))}
 .th.hid{opacity:.55}
+.cmpctl{display:flex;gap:10px;flex-wrap:wrap}
+.cmpctl label{display:flex;flex-direction:column;gap:4px;flex:1 1 0;min-width:0;text-align:left}
+.cmpctl select{width:100%;min-width:0;text-overflow:ellipsis;background:var(--bg);color:inherit;border:1px solid var(--line);border-radius:6px;padding:6px;font:inherit;font-size:12px}
+.cmpsec h2{font-size:13px;margin:12px 0 6px}
+.cmprow{display:flex;gap:8px;padding:5px 8px;border-left:2px solid var(--line);font-size:12.5px;margin-bottom:3px;background:var(--bg);border-radius:0 6px 6px 0}
+.cmprow .k{font:600 13px var(--mono);width:12px;flex:none}
+.cmprow.add{border-left-color:#34d399}.cmprow.add .k{color:#34d399}
+.cmprow.del{border-left-color:#fb7185}.cmprow.del .k{color:#fb7185}
+.cmprow.mod{border-left-color:#fbbf24}.cmprow.mod .k{color:#fbbf24}
+.cmprow .o{color:#fb7185;text-decoration:line-through;text-decoration-color:#fb718588}.cmprow .n{color:#34d399}

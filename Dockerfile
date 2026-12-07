@@ -10,5 +10,6 @@ COPY --from=build /fwdash /fwdash
 COPY static/ /static/
 ENV DATA_DIR=/data STATIC_DIR=/static HTTP_PORT=8080
 EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 CMD ["/fwdash", "healthcheck"]
 USER nonroot:nonroot
 ENTRYPOINT ["/fwdash"]

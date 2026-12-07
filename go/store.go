@@ -56,7 +56,7 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema); err != nil {
+	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema); err != nil {
 		return nil, err
 	}
 	s := &Store{db: db, fwCh: make(chan FwEvent, 20000), retention: retention}

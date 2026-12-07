@@ -483,6 +483,10 @@ func (a *App) pollConfig(ctx context.Context) error {
 	a.configs = cfgs
 	a.mu.Unlock()
 	a.hub.Send("config", cfgs)
+	dTitle, dBody, derr := a.snapshotAndDrift(ctx, list[0])
+	if derr != nil {
+		log.Printf("config snapshot: %v", derr)
+	}
 	if last == 0 {
 		a.st.SetSetting("lastConfigTS", strconv.FormatInt(list[0].TS, 10))
 		return nil
@@ -497,6 +501,10 @@ func (a *App) pollConfig(ctx context.Context) error {
 		return nil
 	}
 	a.st.SetSetting("lastConfigTS", strconv.FormatInt(list[0].TS, 10))
+	if dTitle != "" {
+		a.notif.Fire("config_drift", "drift:"+strconv.FormatInt(fresh[0].TS, 10), dTitle, dBody, true)
+		return nil
+	}
 	if len(fresh) > 3 {
 		a.notif.Fire("config_change", "cfg:"+strconv.FormatInt(fresh[0].TS, 10), "OPNsense configuration changed",
 			fmt.Sprintf("%d changes, latest by %s: %s", len(fresh), fresh[0].User, fresh[0].Desc), false)
