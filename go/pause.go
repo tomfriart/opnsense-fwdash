@@ -88,7 +88,6 @@ func (a *App) handlePauseSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	aliasMu.Lock()
 	defer aliasMu.Unlock()
-	noteOwnWrite()
 	add := func(name, typ, content, desc string) error {
 		var res struct {
 			Result      string         `json:"result"`

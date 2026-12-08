@@ -50,6 +50,13 @@ func (a *App) linkResult(name string, err error) {
 	}
 	since, was := l.failSince, l.notified
 	l.failSince, l.notified, l.lastErr = 0, false, ""
+	if name == "OPNsense" { // links on the firewall itself get a fresh grace time, so they aren't reported right after it returns
+		for n, o := range a.links {
+			if a.onFirewall(n) && o.failSince != 0 && !o.notified {
+				o.failSince = now
+			}
+		}
+	}
 	a.linkMu.Unlock()
 	if was {
 		a.notif.Fire("conn_lost", "link:"+name+":ok:"+strconv.FormatInt(since, 10), "fwdash reconnected to "+name,
@@ -71,8 +78,8 @@ func (a *App) checkLinks(now time.Time) {
 		if l.failSince == 0 || l.notified || now.Sub(time.UnixMilli(l.failSince)) < linkGrace {
 			continue
 		}
-		if name == linkStream && apiDown {
-			continue
+		if apiDown && a.onFirewall(name) {
+			continue // the firewall is down: that one notice is enough
 		}
 		l.notified = true
 		out = append(out, fire{"link:" + name + ":" + strconv.FormatInt(l.failSince, 10), "fwdash lost its connection to " + name,
@@ -141,4 +148,16 @@ func (a *App) watchLinks(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// onFirewall: a link that fails whenever the firewall itself is down: its log
+// stream, and AdGuard Home when it runs on the same host.
+func (a *App) onFirewall(name string) bool {
+	switch name {
+	case linkStream:
+		return true
+	case "AdGuard":
+		return a.ag != nil && a.opn != nil && a.ag.Host() == a.opn.Host()
+	}
+	return false
 }

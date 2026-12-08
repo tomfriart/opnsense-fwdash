@@ -17,6 +17,7 @@ type ConfigChange struct {
 	TS   int64  `json:"ts"`
 	Desc string `json:"desc"`
 	User string `json:"user"`
+	Path string `json:"-"` // the description as OPNsense wrote it: the API path or page that made the change
 }
 
 func ParseBackups(b []byte) ([]ConfigChange, error) {
@@ -37,7 +38,8 @@ func ParseBackups(b []byte) ([]ConfigChange, error) {
 		if err != nil {
 			continue
 		}
-		out = append(out, ConfigChange{ID: x.ID, TS: int64(f * 1000), Desc: prettyChange(strings.TrimSuffix(x.Desc, " made changes")), User: x.User})
+		path := strings.TrimSuffix(x.Desc, " made changes")
+		out = append(out, ConfigChange{ID: x.ID, TS: int64(f * 1000), Desc: prettyChange(path), User: x.User, Path: path})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TS > out[j].TS })
 	return out, nil
@@ -68,15 +70,22 @@ func (a *App) pollConfig(ctx context.Context) error {
 	}
 	var fresh []ConfigChange
 	for _, c := range list {
-		if c.TS > last && !ownChange(c.TS) { // changes fwdash made itself are not news
+		if c.TS > last && !ownChange(c) { // changes fwdash made itself are not news
 			fresh = append(fresh, c)
 		}
 	}
+	if len(fresh) > 0 && derr != nil && a.snapFails < 3 {
+		// without the new copy it's unknown whether an important setting
+		// changed: try again at the next poll, then fall back to a plain notice
+		a.snapFails++
+		return derr
+	}
+	a.snapFails = 0
+	a.st.SetSetting("lastConfigTS", strconv.FormatInt(list[0].TS, 10))
 	if len(fresh) == 0 {
 		return nil
 	}
-	a.st.SetSetting("lastConfigTS", strconv.FormatInt(list[0].TS, 10))
-	if dTitle != "" {
+	if dTitle != "" && a.notif.Settings().Rules["config_drift"] {
 		a.notif.Fire("config_drift", "drift:"+strconv.FormatInt(fresh[0].TS, 10), dTitle, dBody, true)
 		return nil
 	}

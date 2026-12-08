@@ -51,7 +51,7 @@ R.crowdsec = () => {
     <h2 style="font-size:13px;margin:0 0 6px">Active bans</h2>
     ${bans.length ? bans.map((b) => `<div class="th" style="margin-bottom:6px"><span class="sev High">${esc(b.action || 'ban')}</span><div style="min-width:0;flex:1">
       <div class="sig">${esc(prettyScenario(b.reason))}</div>
-      <div class="meta">${b.cc ? esc(b.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(b.ip)}">${esc(b.ip)}</button> · ${esc(b.as || '')} · ${num(b.events)} events · ends in ${esc(b.expires)}</div></div>${b.id ? `<button type="button" class="btn small" data-unban="${b.id}" data-ip="${esc(b.ip)}" style="align-self:center">Unban</button>` : ''}</div>`).join('') : '<div class="empty" style="padding:8px 0">No active local bans.</div>'}
+      <div class="meta">${b.cc ? esc(b.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(b.ip)}">${esc(b.ip)}</button> · ${esc(b.as || '')} · ${num(b.events)} events · ends in ${esc(b.expires)}</div></div>${b.id ? `<button type="button" class="btn small" data-unban="${esc(b.id)}" data-ip="${esc(b.ip)}" style="align-self:center">Unban</button>` : ''}</div>`).join('') : '<div class="empty" style="padding:8px 0">No active local bans.</div>'}
     <h2 style="font-size:13px;margin:12px 0 6px">Recent alerts</h2>
     <div class="cs-alerts">${alerts.slice(0, 12).map((a) => `<div class="ev"><span class="mono muted">${a.created ? ago(a.created) : ''}</span><span>${esc(prettyScenario(a.reason))}</span>
       <span>${a.cc ? esc(a.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(a.ip)}">${esc(a.ip)}</button></span></div>`).join('') || '<div class="empty">No alerts.</div>'}</div>

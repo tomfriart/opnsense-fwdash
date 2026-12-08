@@ -45,7 +45,7 @@ function renderIP(d, msg) {
       <div class="xax mono muted small" style="display:flex;justify-content:space-between;margin-top:4px"><span>−24 h</span><span>−12 h</span><span>now</span></div></div>
     ${d.ports?.length ? `<div><h2 style="margin-bottom:8px;font-size:14px">Ports it tried</h2><div class="chips">${d.ports.map((p) => `<span class="chip mono" style="cursor:default">${esc(p.label)}${PORTS[p.label] ? ' ' + PORTS[p.label] : ''} · ${num(p.n)}</span>`).join('')}</div></div>` : ''}
     <div><h2 style="margin-bottom:4px;font-size:14px">Recent events</h2>
-      ${(d.events || []).length ? d.events.map((e) => `<div class="ev"><span class="mono muted">${hms(e.ts)}</span><span class="k ${e.kind}">${e.kind}</span><span>${esc(e.text)}</span></div>`).join('') : '<div class="empty">Nothing in the stored history.</div>'}</div>
+      ${(d.events || []).length ? d.events.map((e) => `<div class="ev"><span class="mono muted">${hms(e.ts)}</span><span class="k ${esc(e.kind)}">${esc(e.kind)}</span><span>${esc(e.text)}</span></div>`).join('') : '<div class="empty">Nothing in the stored history.</div>'}</div>
     <div class="actions">
       ${priv ? '' : `<button type="button" class="btn danger" id="blockBtn">${d.blocklisted ? 'Remove from blocklist' : 'Block this IP'}</button>`}
       <button type="button" class="btn" id="filterBtn">Filter log to this IP</button>

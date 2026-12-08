@@ -64,7 +64,7 @@ function renderDevice(d, ipd, note) {
     <div><h2 style="margin-bottom:6px;font-size:14px">Blocked attempts · 7 days · ${num(d.blocked7d)}</h2>
       ${d.blocks.length ? d.blocks.map((b) => `<div class="ev blk"><span class="mono">${num(b.n)}×</span><span class="mono">${esc(b.dst)}${b.dport ? ':' + b.dport : ''}</span><span class="muted small">${esc(b.rule)}</span></div>`).join('') : '<div class="empty">None. Only rules with logging turned on are counted.</div>'}</div>
     <div><h2 style="margin-bottom:4px;font-size:14px">Recent firewall events</h2>
-      ${(ipd.events || []).length ? ipd.events.slice(0, 15).map((e) => `<div class="ev"><span class="mono muted">${hms(e.ts)}</span><span class="k ${e.kind}">${e.kind}</span><span>${esc(e.text)}</span></div>`).join('') : '<div class="empty">Nothing in the stored history.</div>'}</div>
+      ${(ipd.events || []).length ? ipd.events.slice(0, 15).map((e) => `<div class="ev"><span class="mono muted">${hms(e.ts)}</span><span class="k ${esc(e.kind)}">${esc(e.kind)}</span><span>${esc(e.text)}</span></div>`).join('') : '<div class="empty">Nothing in the stored history.</div>'}</div>
     ${pauseSection(d)}
     <div class="actions"><button type="button" class="btn" id="filterBtn">Filter log to this device</button><button type="button" class="btn" id="flowBtn">Show its flows</button></div>
     <div id="ipMsg">${note || ''}</div>`);

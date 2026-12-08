@@ -22,7 +22,7 @@ type pinnedAlert struct {
 func (a *App) highAlerts(r *http.Request) []pinnedAlert {
 	out := []pinnedAlert{}
 	rows, err := a.st.db.QueryContext(r.Context(), `SELECT a.ts, a.k, a.sid, a.sig, a.sev, a.class, a.proto, a.src, a.sport, a.dst, a.dport, a.cc, a.action, a.iface, h.k IS NOT NULL
-		FROM alerts a LEFT JOIN alert_hidden h ON h.k=a.k WHERE a.sev='High' AND a.ts>=? ORDER BY a.ts DESC LIMIT 200`, time.Now().Add(-pinFor).UnixMilli())
+		FROM alerts a LEFT JOIN alert_hidden h ON h.k=a.k WHERE a.sev='High' AND a.ts>=?`+a.mutedSQL()+` ORDER BY a.ts DESC LIMIT 200`, time.Now().Add(-pinFor).UnixMilli())
 	if err != nil {
 		return out
 	}
@@ -30,9 +30,6 @@ func (a *App) highAlerts(r *http.Request) []pinnedAlert {
 	for rows.Next() {
 		var x pinnedAlert
 		rows.Scan(&x.TS, &x.ID, &x.SID, &x.Sig, &x.Sev, &x.Class, &x.Proto, &x.Src, &x.Sport, &x.Dst, &x.Dport, &x.CC, &x.Action, &x.Iface, &x.Hidden)
-		if a.isMuted(x.SID) {
-			continue
-		}
 		out = append(out, x)
 	}
 	return out

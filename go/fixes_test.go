@@ -70,12 +70,15 @@ func TestFireOncePerKey(t *testing.T) {
 }
 
 func TestOwnChangesAreNotNews(t *testing.T) {
-	noteOwnWrite()
+	notePost("/api/firewall/alias/set_item/u-1")
 	now := time.Now().UnixMilli()
-	if !ownChange(now + 2000) {
+	if !ownChange(ConfigChange{TS: now + 2000, Desc: "/api/firewall/alias/set_item/u-1 made changes"}) {
 		t.Fatal("backup right after an own write should count as own")
 	}
-	if ownChange(now + 5*60*1000) {
+	if ownChange(ConfigChange{TS: now + 5*60*1000, Desc: "/api/firewall/alias/set_item/u-1 made changes"}) {
 		t.Fatal("a later change is the user's")
+	}
+	if ownChange(ConfigChange{TS: now + 2000, Desc: "/api/firewall/filter/set_rule/r-1 made changes"}) {
+		t.Fatal("someone else's change in the same minute is news")
 	}
 }

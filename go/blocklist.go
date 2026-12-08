@@ -112,7 +112,6 @@ func (a *App) handleBlock(w http.ResponseWriter, r *http.Request) {
 		Result string `json:"result"`
 	}
 	body := map[string]any{"alias": map[string]any{"content": strings.Join(content, "\n")}}
-	noteOwnWrite()
 	if err := a.opn.Post(ctx, "/api/firewall/alias/set_item/"+uuid, body, &res); err != nil {
 		jsonErr(w, 502, err.Error())
 		return

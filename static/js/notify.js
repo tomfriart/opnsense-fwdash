@@ -9,7 +9,7 @@ function noteHTML(n) {
   return `<div class="note"><span class="dot" style="background:${NCOLOR[n.kind] || '#64748b'}"></span><div style="flex:1;min-width:0">
     <div style="font-size:13px;font-weight:500">${esc(n.title)}</div><div class="small muted" style="white-space:pre-line">${esc(n.body)}</div>
     <div class="mono small muted" style="margin-top:4px" title="${esc(new Date(n.ts).toLocaleString())}">${ago(n.ts)} · ${esc(n.sent)}</div></div>
-    <button type="button" class="ndel" data-del="${n.id}" aria-label="Delete this notification" title="Delete">×</button></div>`;
+    <button type="button" class="ndel" data-del="${esc(n.id)}" aria-label="Delete this notification" title="Delete">×</button></div>`;
 }
 async function openNotify() {
   S.unread = 0; localStorage.setItem('fwdash.seen', String(Date.now())); mark('bell');

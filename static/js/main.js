@@ -77,6 +77,8 @@ function connect() {
     if (live()) mark('log', 'pins');
   });
   on('alerts', (rows) => {
+    const rx = Date.now();
+    for (const a of rows) a.rx = rx; // when it arrived, for the threat counts
     S.alerts.push(...rows);
     if (S.alerts.length > 200) S.alerts.splice(0, S.alerts.length - 200);
     for (const a of rows) if (a.sev !== 'Low' && a.cc && a.cc !== 'LAN') S.recentPins.push({ cc: a.cc, lat: a.lat, lon: a.lon, color: '#fbbf24', t: Date.now() });

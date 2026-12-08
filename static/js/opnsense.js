@@ -35,17 +35,21 @@ async function openDiff(id) {
 
 // --------------- compare stored configuration versions ---------------
 const cmpWhen = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+let cmpSeq = 0;
 async function openCompare() {
   openDrawer(`<div class="head"><div><div class="muted small">OPNsense configuration</div><h1 style="font-size:18px">Compare versions</h1></div>${closeBtn}</div><div id="cmpBody" class="muted">Loading…</div>`);
   let snaps;
-  try { snaps = await api('/api/config/snapshots'); } catch (e) { $('#cmpBody').innerHTML = `<div class="status err">${esc(e.message)}</div>`; return; }
+  try { snaps = await api('/api/config/snapshots'); } catch (e) { snaps = e; }
+  const body = $('#cmpBody');
+  if (!body) return; // the drawer shows something else by now
+  if (snaps instanceof Error) { body.innerHTML = `<div class="status err">${esc(snaps.message)}</div>`; return; }
   if (snaps.length < 2) {
-    $('#cmpBody').innerHTML = `<div class="empty">fwdash keeps a copy each time the configuration changes. ${snaps.length ? 'There is one copy so far' : 'There are no copies yet'}, and comparing needs two.</div>`;
+    body.innerHTML = `<div class="empty">fwdash keeps a copy each time the configuration changes. ${snaps.length ? 'There is one copy so far' : 'There are no copies yet'}, and comparing needs two.</div>`;
     return;
   }
   const opt = (s) => `<option value="${s.ts}">${esc(cmpWhen(s.ts))}${s.user ? ' · ' + esc(s.user.split('@')[0]) : ''}${s.desc ? ' · ' + esc(s.desc) : ''}</option>`;
   const opts = snaps.map(opt).join('');
-  $('#cmpBody').outerHTML = `<div class="cmpctl"><label class="small muted">From<select id="cmpFrom">${opts}</select></label><label class="small muted">To<select id="cmpTo">${opts}</select></label></div>
+  body.outerHTML = `<div class="cmpctl"><label class="small muted">From<select id="cmpFrom">${opts}</select></label><label class="small muted">To<select id="cmpTo">${opts}</select></label></div>
     <div id="cmpOut"></div>
     <p class="muted small" style="margin:0;line-height:1.5">fwdash keeps a copy each time the configuration changes, for up to 400 days. Passwords, keys and certificates are not stored; a changed one shows as “(secret) changed”.</p>`;
   const dayAgo = snaps.find((s) => s.ts <= snaps[0].ts - 864e5) || snaps[snaps.length - 1];
@@ -62,16 +66,19 @@ function cmpRow(c) {
   else if (c.kind === 'del') tail = ' <span class="muted">removed</span>';
   else if (!c.old && !c.new) tail = ' <span class="muted">changed</span>';
   const vals = c.kind === 'mod' && (c.old || c.new) ? `<div class="mono small"><span class="o">${esc(c.old || '(empty)')}</span> → <span class="n">${esc(c.new || '(empty)')}</span></div>` : '';
-  return `<div class="cmprow ${c.kind}"><span class="k">${sign}</span><div style="min-width:0;overflow-wrap:anywhere">${what}${tail}${vals}</div></div>`;
+  return `<div class="cmprow ${esc(c.kind)}"><span class="k">${sign}</span><div style="min-width:0;overflow-wrap:anywhere">${what}${tail}${vals}</div></div>`;
 }
 async function runCompare() {
+  const seq = ++cmpSeq;
   let from = +$('#cmpFrom').value, to = +$('#cmpTo').value;
   if (from > to) [from, to] = [to, from];
   const out = $('#cmpOut');
   if (from === to) { out.innerHTML = '<div class="empty">Pick two different versions.</div>'; return; }
   out.innerHTML = '<div class="muted small">Comparing…</div>';
   let d;
-  try { d = await api(`/api/config/compare?from=${from}&to=${to}`); } catch (e) { out.innerHTML = `<div class="status err">${esc(e.message)}</div>`; return; }
+  try { d = await api(`/api/config/compare?from=${from}&to=${to}`); } catch (e) { d = e; }
+  if (seq !== cmpSeq || !out.isConnected) return; // a newer choice was made, or the drawer changed
+  if (d instanceof Error) { out.innerHTML = `<div class="status err">${esc(d.message)}</div>`; return; }
   if (!d.changes.length) { out.innerHTML = '<div class="empty">No differences.</div>'; return; }
   const groups = new Map();
   for (const c of d.changes) { if (!groups.has(c.section)) groups.set(c.section, { imp: c.important, list: [] }); groups.get(c.section).list.push(c); }

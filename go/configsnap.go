@@ -52,15 +52,18 @@ func (a *App) snapPath(ts int64) string {
 }
 
 // snapSalt keeps the secret fingerprints from being guessed by trying values.
-func (a *App) snapSalt() string {
+func (a *App) snapSalt() (string, error) {
 	if s := a.st.Setting("snapSalt"); s != "" {
-		return s
+		return s, nil
 	}
 	b := make([]byte, 16)
 	rand.Read(b)
 	s := hex.EncodeToString(b)
-	a.st.SetSetting("snapSalt", s)
-	return s
+	if err := a.st.SetSetting("snapSalt", s); err != nil {
+		// with a salt that is not kept, the next copy would show every secret as changed
+		return "", fmt.Errorf("saving the fingerprint salt: %w", err)
+	}
+	return s, nil
 }
 
 // redactConfig replaces the value of every secret-looking tag with a
@@ -80,8 +83,10 @@ func redactConfig(b []byte, salt string) []byte {
 			continue
 		}
 		val := b[end : end+closeAt]
-		if bytes.IndexByte(val, '<') >= 0 || len(bytes.TrimSpace(val)) == 0 {
-			continue // a container, or empty
+		v := bytes.TrimSpace(val)
+		cdata := bytes.HasPrefix(v, []byte("<![CDATA[")) && bytes.HasSuffix(v, []byte("]]>"))
+		if len(v) == 0 || !cdata && bytes.IndexByte(val, '<') >= 0 {
+			continue // empty, or a container
 		}
 		sum := sha256.Sum256(append([]byte(salt), val...))
 		out.Write(b[pos:end])
@@ -127,7 +132,11 @@ func (a *App) takeSnapshot(ctx context.Context, c ConfigChange) (prev, cur []byt
 	if !bytes.Contains(raw[:min(len(raw), 200)], []byte("<opnsense")) {
 		return nil, nil, false, fmt.Errorf("config download: not an OPNsense configuration")
 	}
-	cur = redactConfig(raw, a.snapSalt())
+	salt, err := a.snapSalt()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	cur = redactConfig(raw, salt)
 	_, prev = a.latestSnap()
 	if prev != nil && bytes.Equal(prev, cur) {
 		return prev, cur, false, nil

@@ -50,6 +50,7 @@ type countryMinute struct {
 type App struct {
 	dataDir   string
 	threats1h map[string]int // last-hour counts per severity, from the database (threats.go)
+	snapFails int            // config copies that failed in a row (pollConfig)
 	linkMu    sync.Mutex
 	links     map[string]*linkState
 	opn       *OPN

@@ -202,7 +202,11 @@ func flattenConfig(root *xnode) *flatCfg {
 					depth := len(strings.Split(sec.prefix, "/"))
 					kfield = strings.Join(ktags[min(depth, len(ktags)-1):], " › ")
 				}
-				f.leaves[kkey] = strings.TrimSpace(k.text)
+				val := strings.TrimSpace(k.text)
+				if prev, ok := f.leaves[kkey]; ok && count[k.name] > 1 {
+					val = prev + ", " + val // a repeated tag (group members, privileges, DNS servers): one field with every value
+				}
+				f.leaves[kkey] = val
 				f.leafItem[kkey] = kitem
 				f.leafPath[kkey] = kfield
 				f.leafSec[kkey] = sec

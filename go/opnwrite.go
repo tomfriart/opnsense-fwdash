@@ -54,7 +54,6 @@ func (a *App) aliasContent(ctx context.Context, uuid string) ([]string, error) {
 // setAliasContent saves the alias and applies alias changes (not the whole filter).
 func (a *App) setAliasContent(ctx context.Context, uuid string, content []string) error {
 	sort.Strings(content)
-	noteOwnWrite()
 	var res struct {
 		Result string `json:"result"`
 	}
@@ -74,28 +73,36 @@ func (a *App) setAliasContent(ctx context.Context, uuid string, content []string
 // ---------- own actions ----------
 
 var ownMu sync.Mutex
-var ownWrites []int64               // times (ms) fwdash itself changed the OPNsense config
+var ownPosts = map[string]int64{}   // API path -> time (ms) fwdash last posted to it
 var svcActions = map[string]int64{} // service key -> time (ms) of a start/stop/restart from fwdash
 
-func noteOwnWrite() {
+// notePost remembers every POST to OPNsense. A config backup is fwdash's own
+// when OPNsense names that same path as its cause (the backup's description).
+func notePost(path string) {
+	now := time.Now().UnixMilli()
 	ownMu.Lock()
 	defer ownMu.Unlock()
-	ownWrites = append(ownWrites, time.Now().UnixMilli())
-	if len(ownWrites) > 100 {
-		ownWrites = ownWrites[len(ownWrites)-100:]
+	ownPosts[path] = now
+	if len(ownPosts) > 200 {
+		for p, t := range ownPosts {
+			if now-t > 10*60*1000 {
+				delete(ownPosts, p)
+			}
+		}
 	}
 }
 
-// ownChange: a config backup made within a minute after fwdash wrote to OPNsense.
-func ownChange(ts int64) bool {
+// ownChange: a config backup caused by a request fwdash itself sent, within
+// a minute of it. A change someone else made in that minute is still news.
+func ownChange(c ConfigChange) bool {
+	path := c.Path
+	if path == "" {
+		path, _, _ = strings.Cut(c.Desc, " ")
+	}
 	ownMu.Lock()
 	defer ownMu.Unlock()
-	for _, w := range ownWrites {
-		if ts >= w-5000 && ts <= w+60000 {
-			return true
-		}
-	}
-	return false
+	t, ok := ownPosts[path]
+	return ok && c.TS >= t-5000 && c.TS <= t+60000
 }
 
 func (a *App) markSvcAction(key string) {

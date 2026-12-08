@@ -12,9 +12,9 @@ const alertKey = (a) => `${a.ts}|${a.sid}|${a.src}|${a.sport || 0}`;
 function threatRow(a, pin) {
   const btn = pin
     ? `<button type="button" class="mute" data-hide="${esc(pin.id)}" data-on="${pin.hidden ? 0 : 1}" title="${pin.hidden ? 'Show it in the pinned list again' : 'Hide this alert (it is still recorded)'}">${pin.hidden ? 'Unhide' : 'Hide'}</button>`
-    : `<button type="button" class="mute" data-mute="${a.sid}" data-sig="${esc(a.sig)}" title="Hide this signature everywhere (it is still recorded)">Mute</button>`;
+    : `<button type="button" class="mute" data-mute="${esc(a.sid)}" data-sig="${esc(a.sig)}" title="Hide this signature everywhere (it is still recorded)">Mute</button>`;
   const when = pin ? new Date(a.ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : hms(a.ts);
-  return `<div class="th${pin ? ' pinned' : ''}${pin && pin.hidden ? ' hid' : ''}"><span class="sev ${a.sev}">${a.sev}</span><div style="min-width:0;flex:1">
+  return `<div class="th${pin ? ' pinned' : ''}${pin && pin.hidden ? ' hid' : ''}"><span class="sev ${esc(a.sev)}">${esc(a.sev)}</span><div style="min-width:0;flex:1">
       ${btn}
       <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
       <div class="meta">${when} · ${a.cc && a.cc !== 'LAN' ? esc(a.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(a.src)}">${esc(a.src)}</button>${a.sport ? ':' + a.sport : ''}${nameOf(a.src) ? ' <span class="nm">' + esc(nameOf(a.src)) + '</span>' : ''} → <button type="button" class="ipl" data-ip="${esc(a.dst)}">${esc(a.dst)}</button>${a.dport ? ':' + a.dport : ''}${nameOf(a.dst) ? ' <span class="nm">' + esc(nameOf(a.dst)) + '</span>' : ''} · ${esc(a.action)}</div></div></div>`;
@@ -40,7 +40,8 @@ R.threats = () => {
 
 // --------------- threats come from the server: exact counts, and noise can't push real alerts out ---------------
 export async function loadThreats() {
-  try { S.threatSet = await api('/api/threats?range=live'); } catch (e) { /* keep the last set */ }
+  const asked = Date.now();
+  try { S.threatSet = { ...(await api('/api/threats?range=live')), asked }; } catch (e) { /* keep the last set */ }
   mark('threats');
 }
 // live: the server's last hour plus alerts that arrived since, without duplicates
@@ -56,8 +57,9 @@ function threatCounts() {
   if (!live()) return Object.assign(c, S.hist?.alertCounts || {});
   Object.assign(c, S.threatSet?.counts || {});
   const seen = new Set((S.threatSet?.alerts || []).map(alertKey));
-  const to = S.threatSet?.to || 0;
-  for (const a of S.alerts) if (a.ts > to && !seen.has(alertKey(a)) && !S.muted[a.sid]) c[a.sev in c ? a.sev : 'Low']++;
+  // alerts carry the time they happened, so go by when they arrived here
+  const asked = S.threatSet?.asked || 0;
+  for (const a of S.alerts) if (a.rx > asked && !seen.has(alertKey(a)) && !S.muted[a.sid]) c[a.sev in c ? a.sev : 'Low']++;
   return c;
 }
 const alertRows = () => (live() ? liveAlerts() : (S.hist?.alerts || []));

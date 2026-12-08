@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -19,6 +20,15 @@ type OPN struct {
 	base, key, secret string
 	hc                *http.Client // normal requests (timeout)
 	sc                *http.Client // long-lived SSE streams (no timeout)
+}
+
+// Host is the host name of the base URL, without the port.
+func (o *OPN) Host() string {
+	u, err := url.Parse(o.base)
+	if err != nil {
+		return o.base
+	}
+	return u.Hostname()
 }
 
 func NewOPN(base, key, secret string, insecure bool) *OPN {
@@ -75,6 +85,7 @@ func (o *OPN) Get(ctx context.Context, path string, out any) error {
 }
 
 func (o *OPN) Post(ctx context.Context, path string, body, out any) error {
+	notePost(path)
 	if body == nil {
 		body = map[string]any{}
 	}
