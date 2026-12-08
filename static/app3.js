@@ -564,7 +564,7 @@ S.pinned = [];
 S.showHidden = false;
 async function loadPinned() {
   try { const r = await fetch('/api/alerts/high'); if (r.ok) S.pinned = await r.json(); } catch (e) { /* keep the last list */ }
-  mark('threats');
+  mark('threats', 'kpis');
 }
 const alertKey = (a) => `${a.ts}|${a.sid}|${a.src}|${a.sport || 0}`;
 function threatRow(a, pin) {
@@ -585,9 +585,9 @@ R.threats = () => {
   const all = alertRows().filter((a) => !S.muted[a.sid]);
   const rest = all.filter((a) => !pinKeys.has(alertKey(a)));
   const list = rest.filter((a) => S.showLow || a.sev !== 'Low').slice(-60).reverse();
-  const low = all.filter((a) => a.sev === 'Low').length;
+  const c = threatCounts();
   const mutedN = Object.keys(S.muted).length;
-  $('#threatSum').textContent = `${num(all.length - low)} medium/high · ${num(low)} low ${S.showLow ? 'shown' : 'hidden'} · ${live() ? 'recent' : rangeLabel()}`;
+  $('#threatSum').textContent = `${live() ? 'Last hour' : rangeLabel()[0].toUpperCase() + rangeLabel().slice(1)}: ${num(c.High)} high · ${num(c.Med)} medium · ${num(c.Low)} low ${S.showLow ? 'shown' : 'hidden'}`;
   $('#mutedLink').hidden = !mutedN; $('#mutedLink').textContent = `${mutedN} muted signature${mutedN > 1 ? 's' : ''}`;
   $('#showHiddenL').hidden = !hiddenN && !S.showHidden;
   $('#showHiddenN').textContent = hiddenN;
@@ -595,6 +595,33 @@ R.threats = () => {
   $('#threats').innerHTML = pinHTML + (list.length ? list.map((a) => threatRow(a)).join('')
     : (shownPins.length ? '' : `<div class="empty">${all.length ? 'Only low-severity alerts. Tick “Show low” to see them.' : 'No Suricata alerts.'}</div>`));
 };
+
+// --------------- threats come from the server: exact counts, and noise can't push real alerts out ---------------
+S.threatSet = null;
+async function loadThreats() {
+  try { S.threatSet = await api('/api/threats?range=live'); } catch (e) { /* keep the last set */ }
+  mark('threats');
+}
+// live: the server's last hour plus alerts that arrived since, without duplicates
+function liveAlerts() {
+  const cut = Date.now() - 3600e3;
+  const base = (S.threatSet?.alerts || []).filter((a) => a.ts >= cut);
+  const seen = new Set(base.map(alertKey));
+  const extra = S.alerts.filter((a) => a.ts >= cut && !seen.has(alertKey(a)));
+  return base.concat(extra).sort((x, y) => x.ts - y.ts);
+}
+function threatCounts() {
+  const c = { High: 0, Med: 0, Low: 0 };
+  if (!live()) return Object.assign(c, S.hist?.alertCounts || {});
+  Object.assign(c, S.threatSet?.counts || {});
+  const seen = new Set((S.threatSet?.alerts || []).map(alertKey));
+  const to = S.threatSet?.to || 0;
+  for (const a of S.alerts) if (a.ts > to && !seen.has(alertKey(a)) && !S.muted[a.sid]) c[a.sev in c ? a.sev : 'Low']++;
+  return c;
+}
+alertRows = () => (live() ? liveAlerts() : (S.hist?.alerts || []));
+loadThreats();
+setInterval(() => { if (live()) loadThreats(); }, 30000);
 $('#showHidden').addEventListener('change', (e) => { S.showHidden = e.target.checked; mark('threats'); });
 $('#threats').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-hide]');
@@ -605,7 +632,7 @@ $('#threats').addEventListener('click', async (e) => {
 });
 Object.assign(EXTRA_EVENTS, {
   pinned: () => loadPinned(),
-  muted: ((prev) => (m) => { prev(m); loadPinned(); })(EXTRA_EVENTS.muted),
+  muted: ((prev) => (m) => { prev(m); loadPinned(); if (typeof loadThreats === 'function') loadThreats(); })(EXTRA_EVENTS.muted),
 });
 loadPinned();
 setInterval(loadPinned, 60000);

@@ -17,6 +17,7 @@ func (a *App) extraRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/device", a.handleDevice)
 	mux.HandleFunc("/api/mute", a.handleMute)
 	mux.HandleFunc("/api/alerts/high", a.handleHighAlerts)
+	mux.HandleFunc("/api/threats", a.handleThreats)
 	mux.HandleFunc("/api/alerts/hide", a.handleHideAlert)
 	mux.HandleFunc("/api/gw", a.handleGW)
 	mux.HandleFunc("/api/export", a.handleExport)

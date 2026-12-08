@@ -348,7 +348,8 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		fw[i], fw[j] = fw[j], fw[i]
 	}
 	out["fw"] = fw
-	out["alerts"] = a.queryAlerts(ctx, `WHERE ts>=? ORDER BY ts DESC LIMIT 200`, since)
+	ts := a.threatSet(ctx, since, long)
+	out["alerts"], out["alertCounts"] = ts.Alerts, ts.Counts
 	writeJSON(w, out)
 }
 

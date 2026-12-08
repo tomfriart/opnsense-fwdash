@@ -50,14 +50,15 @@ type countryMinute struct {
 }
 
 type App struct {
-	dataDir string
-	linkMu  sync.Mutex
-	links   map[string]*linkState
-	opn     *OPN
-	geo     *Geo
-	st      *Store
-	hub     *Hub
-	notif   *Notifier
+	dataDir   string
+	threats1h map[string]int // last-hour counts per severity, from the database (threats.go)
+	linkMu    sync.Mutex
+	links     map[string]*linkState
+	opn       *OPN
+	geo       *Geo
+	st        *Store
+	hub       *Hub
+	notif     *Notifier
 
 	mu          sync.RWMutex
 	ifnames     map[string]string // device -> description (vlan0.20 -> WAN)
@@ -147,6 +148,7 @@ func (a *App) Start(ctx context.Context) {
 	go a.opn.StreamForever(ctx, "traffic", "/api/diagnostics/traffic/stream/2", time.Minute, a.onTraffic, a.streamState("traffic"))
 	go a.opn.StreamForever(ctx, "cpu", "/api/diagnostics/cpu_usage/stream", time.Minute, a.onCPU, a.streamState("cpu"))
 	go a.every(ctx, "alerts", 5*time.Second, a.pollAlerts)
+	go a.every(ctx, "threat counts", 10*time.Second, a.recountThreats)
 	go a.loopTop(ctx)
 	go a.every(ctx, "health", 10*time.Second, a.pollHealth)
 	go a.every(ctx, "wireguard", 30*time.Second, a.pollWG)
@@ -740,22 +742,8 @@ type KPI struct {
 func (a *App) kpi() KPI {
 	b, p := a.perMinute()
 	k := KPI{BlocksMin: b, PassesMin: p, BlockAvg: int64(a.blockAvg)}
-	cut := time.Now().Add(-time.Hour).UnixMilli()
-	for _, al := range a.alerts {
-		if _, m := a.muted[al.SID]; m {
-			continue
-		}
-		if al.TS >= cut {
-			switch al.Sev {
-			case "High":
-				k.High1h++
-				k.Threats1h++
-			case "Med":
-				k.Threats1h++
-			default:
-				k.Low1h++
-			}
-		}
+	if c := a.threats1h; c != nil {
+		k.High1h, k.Low1h, k.Threats1h = c["High"], c["Low"], c["High"]+c["Med"]
 	}
 	if w := a.traffic["WAN"]; len(w) > 0 {
 		// smooth over the last 3 samples

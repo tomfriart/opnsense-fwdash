@@ -92,7 +92,8 @@ function blockedCC(cc) {
 }
 function geoRows() { return live() ? S.geo : (S.hist?.geo || []); }
 function fwRows() { return live() ? (S.paused ? S.frozen : S.fw) : (S.hist?.fw || []); }
-function alertRows() { return live() ? S.alerts : (S.hist?.alerts || []); }
+const pinnedHigh = () => (S.pinned || []).filter((p) => !p.hidden && !S.muted[p.sid]).length;
+let alertRows = () => (live() ? S.alerts : (S.hist?.alerts || [])); // threats from the server: app3.js
 
 // --------------- header / health / kpis ---------------
 R.conn = () => {
@@ -132,7 +133,7 @@ R.kpis = () => {
     const vs = k.blockAvg ? `usual ≈ ${num(k.blockAvg)}/min` : 'last 60 s';
     html = tile('Blocks / min', num(k.blocksMin), vs, '#fb7185')
       + tile('Passes / min', num(k.passesMin), 'logged rules only')
-      + tile('Threats · last hour', num(k.threats1h), `${num(k.high1h)} high · ${num(k.low1h)} low not counted`, '#fbbf24')
+      + tile('Threats · last hour', num(k.threats1h), `${num(k.high1h)} high · ${num(k.low1h)} low not counted${pinnedHigh() > k.high1h ? ` · ${num(pinnedHigh())} high in 24 h` : ''}`, '#fbbf24')
       + tile('WAN in / out', `<span style="color:#38bdf8">${fmtBps(k.wanIn).split(' ')[0]}</span><span style="color:#64748b;font-weight:500"> / </span><span style="color:#fb923c">${fmtBps(k.wanOut).split(' ')[0]}</span>`, `${fmtBps(k.wanIn).split(' ')[1]} · in / out`)
       + tile('Blocked countries', bc, bs);
   } else {
@@ -887,7 +888,7 @@ R.bell = () => { const b = $('#bellCount'); b.hidden = !S.unread; b.textContent 
 // --------------- range / pause ---------------
 function rangeLabel() { return { '1h': 'last hour', '24h': 'last 24 h', '7d': 'last 7 days', '30d': 'last 30 days', '1y': 'last year' }[S.range] || 'live'; }
 async function loadHistory(quiet) {
-  if (live()) { S.hist = null; renderAll(); return; }
+  if (live()) { S.hist = null; if (typeof loadThreats === 'function') loadThreats(); renderAll(); return; }
   if (!quiet) $('#rangeNote').textContent = 'Loading history…';
   const range = S.range;
   let h;

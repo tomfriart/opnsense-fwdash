@@ -706,6 +706,7 @@ func (a *App) SetMuted(sid int, sig string, mute bool) error {
 		m[k] = v
 	}
 	a.mu.Unlock()
+	go a.recountThreats(context.Background())
 	a.hub.Send("muted", m)
 	return a.st.SetSetting("muted", string(b))
 }
