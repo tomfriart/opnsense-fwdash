@@ -64,7 +64,55 @@ var secretTag = regexp.MustCompile(`(?i)<([a-z0-9_.:-]*(?:pass|pw|secret|psk|sha
 
 const hidden = "••••••"
 
+// A secret can also sit in a plain <value> next to a <property> or <name> that
+// says what it is: Intrusion Detection keeps the abuse.ch key as
+// <property>abuse_ch.token</property><value>…</value>.
+var (
+	secretName = regexp.MustCompile(`(?i)pass|secret|psk|priv|key|token|auth|cookie|salt|seed|otp|hash|community`)
+	propTag    = regexp.MustCompile(`<(?:property|name)>([^<]*)</(?:property|name)>`)
+	valueTag   = regexp.MustCompile(`(<value>)(<!\[CDATA\[.*?\]\]>|[^<]*)(</value>)`)
+	pairRe     = regexp.MustCompile(`(?s)<(?:property|name)>([^<]*)</(?:property|name)>\s*<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>|<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>\s*<(?:property|name)>([^<]*)</(?:property|name)>`)
+)
+
+// secretPair tells whether text holds a <property> or <name> that names a secret.
+func secretPair(s string) bool {
+	for _, m := range propTag.FindAllStringSubmatch(s, -1) {
+		if secretName.MatchString(m[1]) {
+			return true
+		}
+	}
+	return false
+}
+
 func redactDiff(lines []string) []string {
+	body := func(l string) string {
+		if l != "" && (l[0] == '+' || l[0] == '-' || l[0] == ' ') {
+			return l[1:]
+		}
+		return l
+	}
+	orig := append([]string(nil), lines...)
+	// the nearest line above (step -1) or below (+1) that is not an old or new
+	// value of the same field
+	near := func(i, step int) string {
+		for j := i + step; j >= 0 && j < len(orig); j += step {
+			if b := body(orig[j]); !valueTag.MatchString(b) || propTag.MatchString(b) {
+				return b
+			}
+		}
+		return ""
+	}
+	// a value belongs to the <property>/<name> above it; when there is none
+	// directly above, to one below (<value>…</value><name>…</name>)
+	secretValue := func(i int, line string) bool {
+		if secretPair(line) {
+			return true
+		}
+		if up := near(i, -1); propTag.MatchString(up) {
+			return secretPair(up)
+		}
+		return secretPair(near(i, 1))
+	}
 	open := "" // a secret tag whose value continues on the next lines
 	for i, l := range lines {
 		prefix, body := "", l
@@ -99,7 +147,17 @@ func redactDiff(lines []string) []string {
 			}
 			body = body[m[1]:]
 		}
-		lines[i] = prefix + out.String()
+		res := out.String()
+		if valueTag.MatchString(res) && secretValue(i, res) {
+			res = valueTag.ReplaceAllStringFunc(res, func(v string) string {
+				m := valueTag.FindStringSubmatch(v)
+				if strings.TrimSpace(m[2]) == "" {
+					return v
+				}
+				return m[1] + hidden + m[3]
+			})
+		}
+		lines[i] = prefix + res
 	}
 	return lines
 }

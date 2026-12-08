@@ -94,7 +94,7 @@ func redactConfig(b []byte, salt string) []byte {
 		pos = end + closeAt
 	}
 	out.Write(b[pos:])
-	return out.Bytes()
+	return redactPairs(out.Bytes(), salt)
 }
 
 func readSnap(path string) ([]byte, error) {
@@ -269,4 +269,25 @@ func (a *App) handleCompare(w http.ResponseWriter, r *http.Request) {
 		changes = changes[:2000]
 	}
 	writeJSON(w, map[string]any{"from": from, "to": to, "total": total, "changes": changes})
+}
+
+// redactPairs hides the <value> of a property/value pair that names a secret,
+// with a fingerprint like redactConfig's.
+func redactPairs(b []byte, salt string) []byte {
+	return pairRe.ReplaceAllFunc(b, func(m []byte) []byte {
+		sm := pairRe.FindSubmatchIndex(m)
+		name, vs, ve := []byte(nil), sm[4], sm[5]
+		if sm[2] >= 0 {
+			name = m[sm[2]:sm[3]]
+		} else {
+			name, vs, ve = m[sm[8]:sm[9]], sm[6], sm[7]
+		}
+		if !secretName.Match(name) || len(bytes.TrimSpace(m[vs:ve])) == 0 {
+			return m
+		}
+		sum := sha256.Sum256(append([]byte(salt), m[vs:ve]...))
+		out := append([]byte{}, m[:vs]...)
+		out = append(out, hidden+" #"+hex.EncodeToString(sum[:3])...)
+		return append(out, m[ve:]...)
+	})
 }
