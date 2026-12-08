@@ -30,14 +30,37 @@ R.health = () => {
     ${(h.gateways || []).filter((g) => !g.online).map((g) => `<span class="tag red">${esc(g.name)} down</span>`).join(' ')}`;
 };
 
-// Download and upload each with its own unit: "524 Mbps" next to "953 kbps",
-// never both under one unit.
-const updown = (down, up) => {
-  const part = (arrow, color, text) => {
+// A small area graph of one WAN direction. Each graph has its own scale (upload
+// is often a hundredth of download); the peak is in the tooltip.
+const SPARK_W = 120, SPARK_H = 22, SPARK_PTS = 90;
+function spark(samples, key, color, fmtPeak) {
+  if (samples.length < 2) return '';
+  // keep the peaks when there are more samples than points
+  const step = Math.ceil(samples.length / SPARK_PTS);
+  const v = [];
+  for (let i = 0; i < samples.length; i += step) {
+    let m = 0;
+    for (let j = i; j < Math.min(i + step, samples.length); j++) m = Math.max(m, samples[j][key] || 0);
+    v.push(m);
+  }
+  const max = Math.max(...v);
+  if (v.length < 2) return '';
+  const x = (i) => (i / (v.length - 1)) * SPARK_W;
+  const y = (n) => SPARK_H - 1 - (max ? (n / max) * (SPARK_H - 2) : 0);
+  const line = v.map((n, i) => `${x(i).toFixed(1)},${y(n).toFixed(1)}`).join(' ');
+  return `<svg class="spark" viewBox="0 0 ${SPARK_W} ${SPARK_H}" preserveAspectRatio="none" aria-hidden="true"><title>peak ${esc(fmtPeak(max))}</title>`
+    + `<polygon points="0,${SPARK_H} ${line} ${SPARK_W},${SPARK_H}" fill="${color}" fill-opacity=".18"/>`
+    + `<polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
+}
+
+// Download and upload each with its own unit ("524 Mbps" next to "953 kbps",
+// never both under one unit) and a graph of the same samples.
+const updown = (down, up, samples = [], fmtPeak = fmtBps) => {
+  const part = (arrow, color, text, key) => {
     const [n, unit] = text.split(' ');
-    return `<div style="color:${color}">${arrow} ${n} <span class="u">${unit}</span></div>`;
+    return `<div class="ud" style="color:${color}"><span>${arrow} ${n} <span class="u">${unit}</span></span>${spark(samples, key, color, fmtPeak)}</div>`;
   };
-  return part('↓', '#38bdf8', down) + part('↑', '#fb923c', up);
+  return part('↓', '#38bdf8', down, 'in') + part('↑', '#fb923c', up, 'out');
 };
 
 R.kpis = () => {
@@ -52,7 +75,7 @@ R.kpis = () => {
     html = tile('Blocks / min', num(k.blocksMin), vs, '#fb7185')
       + tile('Passes / min', num(k.passesMin), 'logged rules only')
       + tile('Threats · last hour', num(k.threats1h), `${num(k.high1h)} high · ${num(k.low1h)} low not counted${pinnedHigh() > k.high1h ? ` · ${num(pinnedHigh())} high in 24 h` : ''}`, '#fbbf24')
-      + tile('Internet now', updown(fmtBps(k.wanIn), fmtBps(k.wanOut)), 'download · upload on WAN, last 6 s', '', ' two')
+      + tile('Internet now', updown(fmtBps(k.wanIn), fmtBps(k.wanOut), S.traffic.WAN || []), 'now (6 s) · graph: last 15 min', '', ' two')
       + tile('Blocked countries', bc, bs);
   } else {
     const k = S.hist?.kpi || {};
@@ -61,7 +84,7 @@ R.kpis = () => {
     html = tile('Blocks', num(k.blocks), 'in selected range', '#fb7185')
       + tile('Passes', num(k.passes), 'logged rules only')
       + tile('Threats', num(k.threats), `${num(k.high)} high severity`, '#fbbf24')
-      + tile('Internet data', updown(fmtBytes(tin), fmtBytes(tout)), 'down · up on WAN in this range', '', ' two')
+      + tile('Internet data', updown(fmtBytes(tin), fmtBytes(tout), w), 'total · graph: speed over the range', '', ' two')
       + tile('Blocked countries', bc, bs);
   }
   $('#kpis').innerHTML = html;
