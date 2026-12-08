@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 type Firmware struct {
@@ -134,4 +135,48 @@ func (a *App) pollFirmware(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// firmwareWait is how often checkFirmware asks whether OPNsense's check is done.
+var firmwareWait = 5 * time.Second
+
+// checkFirmware makes OPNsense look for updates (System → Firmware → Check for
+// updates), waits for it to finish and reads the result. OPNsense itself only
+// checks when someone opens its dashboard. It does nothing while an update or
+// another firmware action is running.
+func (a *App) checkFirmware(ctx context.Context) error {
+	running := func() (bool, error) {
+		var st struct {
+			Status string `json:"status"`
+		}
+		err := a.opn.Get(ctx, "/api/core/firmware/upgradestatus", &st)
+		return st.Status == "running", err
+	}
+	if busy, err := running(); err != nil || busy {
+		return err
+	}
+	var res struct {
+		Status string `json:"status"`
+	}
+	if err := a.opn.Post(ctx, "/api/core/firmware/check", nil, &res); err != nil {
+		return err
+	}
+	if res.Status != "ok" {
+		return fmt.Errorf("firmware check: %q", res.Status)
+	}
+	deadline := time.Now().Add(5 * time.Minute)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(firmwareWait):
+		}
+		busy, err := running()
+		if err == nil && !busy {
+			return a.pollFirmware(ctx)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("firmware check still running after 5 minutes")
+		}
+	}
 }

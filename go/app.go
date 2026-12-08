@@ -197,6 +197,8 @@ func (a *App) startExtras(ctx context.Context) {
 	go a.every(ctx, "rule usage", 5*time.Minute, a.pollRules)
 	// cheap: reads the result of the last check OPNsense made, it does not start one
 	go a.every(ctx, "firmware", 5*time.Minute, a.pollFirmware)
+	// makes OPNsense look for updates (it only does that itself when its dashboard is open)
+	go a.every(ctx, "firmware check", time.Hour, a.checkFirmware)
 	go a.every(ctx, "config", time.Minute, a.pollConfig)
 	go a.every(ctx, "weekly summary", 5*time.Minute, a.checkWeekly)
 }
