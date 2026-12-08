@@ -9,6 +9,18 @@ import (
 	"time"
 )
 
+// alertRemote is the outside party of an alert, for its country and place on
+// the map: the real sender behind our own proxy, else the public side.
+func alertRemote(al Alert) string {
+	if al.Real != "" {
+		return al.Real
+	}
+	if ip := net.ParseIP(al.Src); ip != nil && isPrivate(ip) {
+		return al.Dst
+	}
+	return al.Src
+}
+
 func (a *App) pollAlerts(ctx context.Context) error {
 	var raw json.RawMessage
 	if err := a.opn.Post(ctx, "/api/ids/service/query_alerts", map[string]any{"rowCount": 200, "current": 1, "searchPhrase": "", "fileid": ""}, &raw); err != nil {
@@ -24,9 +36,9 @@ func (a *App) pollAlerts(ctx context.Context) error {
 	var fresh []Alert
 	for _, al := range list {
 		al.Sev, al.Class = a.ruleSev(ctx, al.SID)
-		remote := al.Src
-		if ip := net.ParseIP(al.Src); ip != nil && isPrivate(ip) {
-			remote = al.Dst
+		remote := alertRemote(al)
+		if al.Real != "" {
+			al.Via = a.proxyVia(al.Src)
 		}
 		al.CC = a.geo.Lookup(remote).CC
 		if l, ok := a.geo.Locate(remote); ok {

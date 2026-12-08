@@ -14,7 +14,7 @@ export const S = {
   more: { exposure: [], logins: [], certs: [], services: [], ifHealth: [], pools: [], temps: [], paused: {}, customRules: [], limits: {} },
   month: null, monthData: null,
   // threats: high alerts pinned for 24 h, and the server's list for the live view
-  pinned: [], showHidden: false, threatSet: null,
+  pinned: [], showHidden: false, threatSet: null, openSenders: new Set(),
 };
 export const ISO = {};   // numeric id -> [alpha2, name]
 export const NAME = {};  // alpha2 -> name

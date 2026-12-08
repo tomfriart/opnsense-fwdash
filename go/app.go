@@ -211,4 +211,5 @@ func (a *App) startMore(ctx context.Context) {
 	go a.every(ctx, "pause expiry", 30*time.Second, a.expirePauses)
 	go a.every(ctx, "pause schedules", 30*time.Second, a.applySchedules)
 	go a.every(ctx, "data limits", 10*time.Minute, a.checkLimits)
+	go a.every(ctx, "backup", time.Hour, a.backupDaily)
 }

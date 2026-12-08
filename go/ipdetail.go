@@ -45,14 +45,20 @@ func (a *App) handleIP(w http.ResponseWriter, r *http.Request) {
 	db.QueryRowContext(ctx, `SELECT MIN(m), MAX(x) FROM (
 		SELECT MIN(ts) m, MAX(ts) x FROM fw WHERE src=? UNION ALL
 		SELECT MIN(ts), MAX(ts) FROM fw WHERE dst=? UNION ALL
-		SELECT MIN(ts), MAX(ts) FROM alerts WHERE src=? OR dst=?)`, ipS, ipS, ipS, ipS).Scan(&first, &last)
+		SELECT MIN(ts), MAX(ts) FROM alerts WHERE src=? OR dst=? OR real_src=?)`, ipS, ipS, ipS, ipS, ipS).Scan(&first, &last)
 	out["firstSeen"], out["lastSeen"] = first.Int64, last.Int64
 
 	var blocks, passes, threats int64
 	db.QueryRowContext(ctx, `SELECT COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0) FROM (
 		SELECT action FROM fw WHERE src=? AND ts>=? UNION ALL SELECT action FROM fw WHERE dst=? AND ts>=?)`, ipS, day, ipS, day).Scan(&blocks, &passes)
-	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE (src=? OR dst=?) AND ts>=?`, ipS, ipS, day).Scan(&threats)
+	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM alerts WHERE (src=? OR dst=? OR real_src=?) AND ts>=?`, ipS, ipS, ipS, day).Scan(&threats)
 	out["blocks24h"], out["passes24h"], out["threats24h"] = blocks, passes, threats
+	// a sender behind our own proxy: its traffic comes from the proxy's address
+	var proxy string
+	db.QueryRowContext(ctx, `SELECT src FROM alerts WHERE real_src=? ORDER BY ts DESC LIMIT 1`, ipS).Scan(&proxy)
+	if proxy != "" {
+		out["viaProxy"] = a.proxyVia(proxy)
+	}
 
 	hourly := make([]int64, 24)
 	if rows, err := db.QueryContext(ctx, `SELECT ts FROM fw WHERE src=? AND ts>=? AND action='block'`, ipS, day); err == nil {
@@ -98,8 +104,12 @@ func (a *App) handleIP(w http.ResponseWriter, r *http.Request) {
 		}
 		rows.Close()
 	}
-	for _, al := range a.queryAlerts(ctx, `WHERE src=? OR dst=? ORDER BY ts DESC LIMIT 20`, ipS, ipS) {
-		events = append(events, evt{al.TS, "THREAT", al.Sig + " (" + al.Sev + ")"})
+	for _, al := range a.queryAlerts(ctx, `WHERE src=? OR dst=? OR real_src=? ORDER BY ts DESC LIMIT 20`, ipS, ipS, ipS) {
+		txt := al.Sig + " (" + al.Sev + ")"
+		if al.Real == ipS {
+			txt += " via " + al.Via
+		}
+		events = append(events, evt{al.TS, "THREAT", txt})
 	}
 	sort.Slice(events, func(i, j int) bool { return events[i].TS > events[j].TS })
 	if len(events) > 40 {

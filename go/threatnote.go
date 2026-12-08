@@ -81,6 +81,31 @@ func (a *App) localNet(p net.IP) (label string, tunnel, ok bool) {
 	return "", false, false
 }
 
+// proxyVia names how a real sender's traffic came in, from the proxy's
+// address: its tunnel ("VPSTunnel (wg3)"), else the proxy's name or address.
+func (a *App) proxyVia(proxy string) string {
+	if p := net.ParseIP(proxy); p != nil {
+		if label, tunnel, ok := a.localNet(p); ok && tunnel {
+			return label
+		}
+	}
+	a.mu.RLock()
+	name := a.nameOf(proxy)
+	a.mu.RUnlock()
+	if name != "" {
+		return name
+	}
+	return proxy
+}
+
+func (a *App) addVia(list []Alert) {
+	for i := range list {
+		if list[i].Real != "" {
+			list[i].Via = a.proxyVia(list[i].Src)
+		}
+	}
+}
+
 var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
 
 func (a *App) describeThreat(al Alert) (title, body string) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"path/filepath"
 	"sync/atomic"
 	"time"
 
@@ -56,7 +57,22 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		return nil, err
 	}
-	if err := addColumn(db, "alerts", "real_src", "TEXT NOT NULL DEFAULT ''"); err != nil { // databases from before Dec 2026
+	// databases from before Dec 2026 lack alerts.real_src: keep a copy, then add it
+	has, err := hasColumn(db, "alerts", "real_src")
+	if err != nil {
+		return nil, err
+	}
+	if !has {
+		if f, err := backupTo(db, filepath.Join(filepath.Dir(path), "backups"), "fwdash-before-upgrade-"+time.Now().Format("2006-01-02-150405")+".db"); err != nil {
+			log.Printf("copy before the upgrade failed: %v", err)
+		} else {
+			log.Printf("copy before the upgrade: %s", f)
+		}
+		if _, err := db.Exec(`ALTER TABLE alerts ADD COLUMN real_src TEXT NOT NULL DEFAULT ''`); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS alerts_real ON alerts(real_src, ts)`); err != nil {
 		return nil, err
 	}
 	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema); err != nil {
@@ -148,28 +164,6 @@ func (s *Store) SetNotifKeep(days int) {
 	if s.notifKeep.Swap(int64(days)) > int64(days) {
 		s.db.Exec(`DELETE FROM notifications WHERE ts < ?`, time.Now().Add(-time.Duration(days)*24*time.Hour).UnixMilli())
 	}
-}
-
-// addColumn adds a column that a database made by an older version lacks.
-func addColumn(db *sql.DB, table, col, def string) error {
-	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
-	if err != nil {
-		return err
-	}
-	have := false
-	for rows.Next() {
-		var n string
-		if rows.Scan(&n) == nil && n == col {
-			have = true
-		}
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil || have {
-		return err
-	}
-	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def)
-	return err
 }
 
 func (s *Store) AddAlert(a Alert) bool {

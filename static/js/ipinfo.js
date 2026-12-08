@@ -23,6 +23,7 @@ function renderIP(d, msg) {
   const tags = [
     d.blocklisted ? '<span class="tag red">On fwdash_blocklist</span>' : '',
     !priv && d.geoBlocked ? `<span class="tag red">Blocked by GeoIP rule</span>` : '',
+    d.viaProxy ? `<span class="tag gry">Comes in via ${esc(d.viaProxy)}</span>` : '',
     d.threats24h ? `<span class="tag yel">${num(d.threats24h)} threat alert${d.threats24h > 1 ? 's' : ''} · 24 h</span>` : '',
     `<span class="tag gry">${priv ? 'Local network' : 'External'}</span>`,
   ].join('');
@@ -51,6 +52,7 @@ function renderIP(d, msg) {
       <button type="button" class="btn" id="filterBtn">Filter log to this IP</button>
       <button type="button" class="btn" id="copyBtn">Copy IP</button>
     </div>
+    ${d.viaProxy && !priv ? `<p class="muted small" style="margin:0;line-height:1.5">This sender reaches the firewall through ${esc(d.viaProxy)}, so its traffic arrives from the proxy's address and a block here won't stop it. Block it on the proxy instead.</p>` : ''}
     ${d.blocklistError && !priv ? `<div class="status err">Blocklist unavailable: ${esc(d.blocklistError)}</div>` : ''}
     <div id="ipMsg">${msg || ''}</div>`);
   $('#filterBtn').onclick = () => { S.search = d.ip; $('#search').value = d.ip; mark('log'); closeDrawer(); document.querySelector('.log').scrollIntoView({ behavior: 'smooth', block: 'center' }); };

@@ -38,8 +38,8 @@ func (a *App) handleExport(w http.ResponseWriter, r *http.Request) {
 			args = append(args, l, l, l, s)
 		}
 	case "alerts":
-		head = []string{"time", "severity", "sid", "signature", "class", "proto", "src", "sport", "dst", "dport", "country", "action", "interface"}
-		sqlq = `SELECT ts, sev, sid, sig, class, proto, src, sport, dst, dport, cc, action, iface FROM alerts WHERE ts>=?`
+		head = []string{"time", "severity", "sid", "signature", "class", "proto", "src", "sport", "dst", "dport", "country", "action", "interface", "real_sender"}
+		sqlq = `SELECT ts, sev, sid, sig, class, proto, src, sport, dst, dport, cc, action, iface, real_src FROM alerts WHERE ts>=?`
 	case "traffic":
 		head = []string{"minute", "interface", "bytes_in", "bytes_out"}
 		sqlq = `SELECT ts, iface, bin, bout FROM traffic WHERE ts>=?`

@@ -102,6 +102,14 @@ tr.fresh td{animation:flash 1.2s ease-out}
 .sev.High{background:var(--blockbg);color:#fda4af}.sev.Med{background:var(--warnbg);color:#fcd34d}.sev.Low{background:#1e293b;color:var(--soft)}
 .th .sig{font-size:13px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .th .meta{font:11px var(--mono);color:var(--muted);margin-top:3px}
+.th .meta b{color:var(--soft);font-weight:600}
+.th .sigs{margin-top:7px;display:flex;flex-direction:column;gap:4px}
+.th .sigrow{display:flex;align-items:center;gap:8px}
+.th .sigrow .sev{min-width:36px;font-size:10px}
+.th .sigrow .n{font:11px var(--mono);color:var(--muted);min-width:34px;text-align:right}
+.th .sigrow .sig{flex:1;min-width:0;font-size:12px;font-weight:400}
+.th .sigrow .mute{float:none;margin:0}
+.mute.grpbtn{opacity:1}
 #sankey svg{display:block}
 #sankey text{font-family:Inter,system-ui,sans-serif}
 .dev-wrap{max-height:560px;overflow-y:auto}

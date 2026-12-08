@@ -107,6 +107,7 @@ type Alert struct {
 	Action string  `json:"action"`
 	Iface  string  `json:"iface"`
 	Real   string  `json:"real,omitempty"` // the sender behind our own proxy, from X-Forwarded-For (see realSender)
+	Via    string  `json:"via,omitempty"`  // how that sender's traffic came in, e.g. "VPSTunnel (wg3)" (not stored)
 	Lat    float64 `json:"lat,omitempty"`  // approximate place of the remote side (not stored)
 	Lon    float64 `json:"lon,omitempty"`
 	Key    string  `json:"-"`

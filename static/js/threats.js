@@ -9,15 +9,48 @@ export async function loadPinned() {
   mark('threats', 'kpis');
 }
 const alertKey = (a) => `${a.ts}|${a.sid}|${a.src}|${a.sport || 0}`;
+const SEV = { High: 3, Med: 2, Low: 1 };
+const muteBtn = (a) => `<button type="button" class="mute" data-mute="${esc(a.sid)}" data-sig="${esc(a.sig)}" title="Hide this signature everywhere (it is still recorded)">Mute</button>`;
+const ipBtn = (ip, port) => `<button type="button" class="ipl" data-ip="${esc(ip)}">${esc(ip)}</button>${port ? ':' + port : ''}${nameOf(ip) ? ' <span class="nm">' + esc(nameOf(ip)) + '</span>' : ''}`;
+// the source: the real sender behind our own proxy, with the way it came in (a group shows no port: it varies)
+const fromHTML = (a, port = true) => (a.real ? `${ipBtn(a.real)} <span class="nm">via ${esc(a.via || a.src)}</span>` : ipBtn(a.src, port && a.sport));
+const toHTML = (a) => ipBtn(a.dst, a.dport);
+const ccHTML = (a) => (a.cc && a.cc !== 'LAN' ? esc(a.cc) + ' ' : '');
 function threatRow(a, pin) {
   const btn = pin
     ? `<button type="button" class="mute" data-hide="${esc(pin.id)}" data-on="${pin.hidden ? 0 : 1}" title="${pin.hidden ? 'Show it in the pinned list again' : 'Hide this alert (it is still recorded)'}">${pin.hidden ? 'Unhide' : 'Hide'}</button>`
-    : `<button type="button" class="mute" data-mute="${esc(a.sid)}" data-sig="${esc(a.sig)}" title="Hide this signature everywhere (it is still recorded)">Mute</button>`;
+    : muteBtn(a);
   const when = pin ? new Date(a.ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : hms(a.ts);
   return `<div class="th${pin ? ' pinned' : ''}${pin && pin.hidden ? ' hid' : ''}"><span class="sev ${esc(a.sev)}">${esc(a.sev)}</span><div style="min-width:0;flex:1">
       ${btn}
       <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
-      <div class="meta">${when} · ${a.cc && a.cc !== 'LAN' ? esc(a.cc) + ' ' : ''}<button type="button" class="ipl" data-ip="${esc(a.src)}">${esc(a.src)}</button>${a.sport ? ':' + a.sport : ''}${nameOf(a.src) ? ' <span class="nm">' + esc(nameOf(a.src)) + '</span>' : ''} → <button type="button" class="ipl" data-ip="${esc(a.dst)}">${esc(a.dst)}</button>${a.dport ? ':' + a.dport : ''}${nameOf(a.dst) ? ' <span class="nm">' + esc(nameOf(a.dst)) + '</span>' : ''} · ${esc(a.action)}</div></div></div>`;
+      <div class="meta">${when} · ${ccHTML(a)}${fromHTML(a)} → ${toHTML(a)} · ${esc(a.action)}</div></div></div>`;
+}
+// one group per sender (newest first): its count, its most severe alert, and its signatures
+function bySender(list) {
+  const m = new Map();
+  for (const a of list) {
+    const k = a.real || a.src;
+    let g = m.get(k);
+    if (!g) m.set(k, (g = { key: k, n: 0, last: a, top: a, sigs: new Map(), dsts: new Set() }));
+    g.n++;
+    g.dsts.add(a.dst);
+    if ((SEV[a.sev] || 0) > (SEV[g.top.sev] || 0)) g.top = a;
+    const s = g.sigs.get(a.sid);
+    if (s) s.n++; else g.sigs.set(a.sid, { a, n: 1 });
+  }
+  return [...m.values()];
+}
+function groupRow(g) {
+  if (g.n === 1) return threatRow(g.top);
+  const a = g.top, sigs = [...g.sigs.values()], open = S.openSenders.has(g.key);
+  const btn = sigs.length === 1 ? muteBtn(a)
+    : `<button type="button" class="mute grpbtn" data-grp="${esc(g.key)}" aria-expanded="${open}">${open ? 'Less' : 'Details'}</button>`;
+  const list = open ? `<div class="sigs">${sigs.map((s) => `<div class="sigrow"><span class="sev ${esc(s.a.sev)}">${esc(s.a.sev)}</span><span class="n">${num(s.n)}×</span><span class="sig" title="${esc(s.a.sig)}">${esc(s.a.sig)}</span>${muteBtn(s.a)}</div>`).join('')}</div>` : '';
+  return `<div class="th grp"><span class="sev ${esc(a.sev)}">${esc(a.sev)}</span><div style="min-width:0;flex:1">
+      ${btn}
+      <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
+      <div class="meta"><b>${num(g.n)} alerts</b>${sigs.length > 1 ? ` · ${sigs.length} signatures` : ''} · last ${hms(g.last.ts)} · ${ccHTML(a)}${fromHTML(a, false)} → ${g.dsts.size > 1 ? `${g.dsts.size} addresses` : toHTML(a)} · ${esc(a.action)}</div>${list}</div></div>`;
 }
 R.threats = () => {
   const pins = S.pinned.filter((p) => !S.muted[p.sid]);
@@ -26,7 +59,7 @@ R.threats = () => {
   const pinKeys = new Set(pins.map(alertKey));
   const all = alertRows().filter((a) => !S.muted[a.sid]);
   const rest = all.filter((a) => !pinKeys.has(alertKey(a)));
-  const list = rest.filter((a) => S.showLow || a.sev !== 'Low').slice(-60).reverse();
+  const list = bySender(rest.filter((a) => S.showLow || a.sev !== 'Low').reverse()).slice(0, 60);
   const c = threatCounts();
   const mutedN = Object.keys(S.muted).length;
   $('#threatSum').textContent = `${live() ? 'Last hour' : rangeLabel()[0].toUpperCase() + rangeLabel().slice(1)}: ${num(c.High)} high · ${num(c.Med)} medium · ${num(c.Low)} low ${S.showLow ? 'shown' : 'hidden'}`;
@@ -34,7 +67,7 @@ R.threats = () => {
   $('#showHiddenL').hidden = !hiddenN && !S.showHidden;
   $('#showHiddenN').textContent = hiddenN;
   const pinHTML = shownPins.length ? `<div class="pinhead small">High severity · last 24 h</div>${shownPins.map((p) => threatRow(p, p)).join('')}${list.length ? '<div class="pinhead small">Recent</div>' : ''}` : '';
-  $('#threats').innerHTML = pinHTML + (list.length ? list.map((a) => threatRow(a)).join('')
+  $('#threats').innerHTML = pinHTML + (list.length ? list.map(groupRow).join('')
     : (shownPins.length ? '' : `<div class="empty">${all.length ? 'Only low-severity alerts. Tick “Show low” to see them.' : 'No Suricata alerts.'}</div>`));
 };
 
@@ -73,6 +106,12 @@ $('#showLow').addEventListener('change', (e) => { S.showLow = e.target.checked; 
 $('#showHidden').addEventListener('change', (e) => { S.showHidden = e.target.checked; mark('threats'); });
 // mute a signature, or hide / unhide a pinned alert
 $('#threats').addEventListener('click', async (e) => {
+  const g = e.target.closest('[data-grp]');
+  if (g) {
+    if (!S.openSenders.delete(g.dataset.grp)) S.openSenders.add(g.dataset.grp);
+    mark('threats');
+    return;
+  }
   const m = e.target.closest('[data-mute]');
   if (m) {
     m.disabled = true;

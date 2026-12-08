@@ -224,6 +224,7 @@ func (a *App) queryAlerts(ctx context.Context, where string, args ...any) []Aler
 		rows.Scan(&x.TS, &x.SID, &x.Sig, &x.Sev, &x.Class, &x.Proto, &x.Src, &x.Sport, &x.Dst, &x.Dport, &x.CC, &x.Action, &x.Iface, &x.Real)
 		out = append(out, x)
 	}
+	a.addVia(out)
 	// oldest first, like the live feed
 	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
 		out[i], out[j] = out[j], out[i]

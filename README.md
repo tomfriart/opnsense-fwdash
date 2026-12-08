@@ -9,7 +9,9 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 
 ## What it shows
 
-- **Live firewall log** (pass / block) with filters, and **Suricata threats**
+- **Live firewall log** (pass / block) with filters, and **Suricata threats**, grouped per sender.
+  Behind a reverse proxy of your own (say a VPS reached over WireGuard) the real sender is shown,
+  taken from the proxy's `X-Forwarded-For` header in Suricata's alert
 - **World map** of traffic per country, with the countries your GeoIP rule blocks hatched;
   click a country to allow or block it. In the 1 h / 24 h / 7 d views a red dot per country shows the
   number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
@@ -130,6 +132,9 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
   World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
 - One container per firewall: each has its own data folder and port.
+- A copy of fwdash's database is made daily in `backups/` in the data folder (the newest three are
+  kept), and once more before an update changes its tables. To go back: stop fwdash, copy a backup
+  over `fwdash.db`, delete `fwdash.db-wal` and `fwdash.db-shm`, start it again.
 - The configuration copies are in `configs/` in the data folder. Passwords, keys and certificates
   are replaced by a short fingerprint before saving, so a change to them is still noticed. The API
   user needs the **Diagnostics: Configuration History** privilege to download the configuration.
