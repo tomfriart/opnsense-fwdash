@@ -1,0 +1,82 @@
+package main
+
+// Suricata alerts: polling, and the severity of a rule.
+
+import (
+	"context"
+	"encoding/json"
+	"net"
+	"time"
+)
+
+func (a *App) pollAlerts(ctx context.Context) error {
+	var raw json.RawMessage
+	if err := a.opn.Post(ctx, "/api/ids/service/query_alerts", map[string]any{"rowCount": 200, "current": 1, "searchPhrase": "", "fileid": ""}, &raw); err != nil {
+		return err
+	}
+	a.mu.RLock()
+	ifn := a.ifnames
+	a.mu.RUnlock()
+	list, err := ParseAlerts(raw, ifn)
+	if err != nil {
+		return err
+	}
+	var fresh []Alert
+	for _, al := range list {
+		al.Sev, al.Class = a.ruleSev(ctx, al.SID)
+		remote := al.Src
+		if ip := net.ParseIP(al.Src); ip != nil && isPrivate(ip) {
+			remote = al.Dst
+		}
+		al.CC = a.geo.Lookup(remote).CC
+		if l, ok := a.geo.Locate(remote); ok {
+			al.Lat, al.Lon = l.Lat, l.Lon
+		}
+		if a.st.AddAlert(al) {
+			fresh = append(fresh, al)
+		}
+	}
+	if len(fresh) == 0 {
+		return nil
+	}
+	a.mu.Lock()
+	first := len(a.alerts) == 0
+	a.alerts = append(a.alerts, fresh...)
+	if len(a.alerts) > alertRing {
+		a.alerts = a.alerts[len(a.alerts)-alertRing:]
+	}
+	a.mu.Unlock()
+	a.hub.Send("alerts", fresh)
+	if !first || time.Since(time.UnixMilli(fresh[len(fresh)-1].TS)) < 2*time.Minute {
+		for _, al := range fresh {
+			if al.Sev == "High" && !a.isMuted(al.SID) && time.Since(time.UnixMilli(al.TS)) < 10*time.Minute {
+				title, body := a.describeThreat(al)
+				a.notif.Fire("threat_high", "threat:"+al.Src, title, body, true)
+			}
+		}
+	}
+	return nil
+}
+
+func (a *App) ruleSev(ctx context.Context, sid int) (string, string) {
+	a.mu.RLock()
+	v, ok := a.sevCache[sid]
+	a.mu.RUnlock()
+	if ok {
+		return v[0], v[1]
+	}
+	var info struct {
+		Sev   string `json:"signature_severity"`
+		Class string `json:"classtype"`
+	}
+	sev, class := "Low", ""
+	if err := a.opn.Get(ctx, "/api/ids/settings/get_rule_info/"+itoa(sid), &info); err == nil {
+		sev, class = SevFromRule(info.Sev), info.Class
+	} else {
+		return sev, class // retry next time
+	}
+	a.mu.Lock()
+	a.sevCache[sid] = [2]string{sev, class}
+	a.mu.Unlock()
+	return sev, class
+}

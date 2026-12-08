@@ -1,0 +1,105 @@
+package main
+
+// The diff of one configuration change against the backup before it.
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var backupID = regexp.MustCompile(`^config-[0-9]+(\.[0-9]+)?\.xml$`)
+
+func (a *App) handleConfigDiff(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if !backupID.MatchString(id) {
+		jsonErr(w, 400, "invalid backup id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	var raw json.RawMessage
+	if err := a.opn.Get(ctx, "/api/core/backup/backups/this", &raw); err != nil {
+		jsonErr(w, 502, err.Error())
+		return
+	}
+	list, _ := ParseBackups(raw)
+	prev := ""
+	for i, c := range list { // newest first: the previous version is the next entry
+		if c.ID == id && i+1 < len(list) {
+			prev = list[i+1].ID
+		}
+	}
+	if prev == "" || !backupID.MatchString(prev) {
+		writeJSON(w, map[string]any{"lines": []string{}, "note": "No older version to compare with."})
+		return
+	}
+	var d struct {
+		Items []string `json:"items"`
+	}
+	// diff(host, new, old) runs "diff -u old new"
+	if err := a.opn.Get(ctx, "/api/core/backup/diff/this/"+id+"/"+prev, &d); err != nil {
+		jsonErr(w, 502, err.Error())
+		return
+	}
+	lines := make([]string, 0, len(d.Items))
+	for _, l := range d.Items {
+		lines = append(lines, htmlUnescape(l))
+	}
+	writeJSON(w, map[string]any{"lines": redactDiff(lines), "id": id, "prev": prev})
+}
+
+func htmlUnescape(s string) string {
+	return strings.NewReplacer("&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#039;", "'", "&#39;", "'", "&amp;", "&").Replace(s)
+}
+
+// redactDiff hides secrets that config.xml keeps (keys, passwords, hashes,
+// 2FA seeds, pre-shared keys, SNMP communities, ...). It errs on the side of
+// hiding too much: a tag whose name contains any of the words below has its
+// value replaced, also when the value runs over several lines.
+var secretTag = regexp.MustCompile(`(?i)<([a-z0-9_.:-]*(?:pass|pw|secret|psk|shared|prv|priv|key|token|hash|seed|otp|tls|community|crt|cert|ca|csr|auth|salt|cookie|sig)[a-z0-9_.:-]*)(?:\s[^>]*)?>`)
+
+const hidden = "••••••"
+
+func redactDiff(lines []string) []string {
+	open := "" // a secret tag whose value continues on the next lines
+	for i, l := range lines {
+		prefix, body := "", l
+		if l != "" && (l[0] == '+' || l[0] == '-' || l[0] == ' ') {
+			prefix, body = l[:1], l[1:]
+		}
+		var out strings.Builder
+		for body != "" {
+			if open != "" {
+				end := strings.Index(strings.ToLower(body), "</"+open)
+				if end < 0 { // the rest of this line is still the secret
+					if strings.TrimSpace(body) != "" {
+						out.WriteString(hidden)
+					}
+					break
+				}
+				if strings.TrimSpace(body[:end]) != "" {
+					out.WriteString(hidden)
+				}
+				body = body[end:]
+				open = ""
+				continue
+			}
+			m := secretTag.FindStringSubmatchIndex(body)
+			if m == nil {
+				out.WriteString(body)
+				break
+			}
+			out.WriteString(body[:m[1]])
+			if !strings.HasSuffix(body[:m[1]], "/>") { // <key/> is empty
+				open = strings.ToLower(body[m[2]:m[3]])
+			}
+			body = body[m[1]:]
+		}
+		lines[i] = prefix + out.String()
+	}
+	return lines
+}

@@ -1,0 +1,213 @@
+package main
+
+// The App: its shared state, starting every poller, and the helpers that
+// run them and report stream status.
+
+import (
+	"context"
+	"log"
+	"sync"
+	"time"
+)
+
+const (
+	fwRing      = 1000
+	alertRing   = 200
+	trafRing    = 450 // 15 min at 2 s
+	clientRing  = 150 // ~15 min at ~6 s
+	countryMins = 15
+)
+
+type TrafficSample struct {
+	TS  int64 `json:"ts"`
+	In  int64 `json:"in"`  // bits/s
+	Out int64 `json:"out"` // bits/s
+}
+
+type ClientSample struct {
+	TS   int64            `json:"ts"`
+	Down map[string]int64 `json:"down"`
+	Up   map[string]int64 `json:"up"`
+}
+
+type Health struct {
+	Version  string    `json:"version"`
+	Uptime   string    `json:"uptime"`
+	Load     string    `json:"load"`
+	CPU      int       `json:"cpu"`
+	MemPct   float64   `json:"memPct"`
+	States   int64     `json:"states"`
+	Gateways []Gateway `json:"gateways"`
+	Updated  int64     `json:"updated"`
+}
+
+type countryMinute struct {
+	ts     int64
+	bytes  map[string]int64
+	blocks map[string]int64
+}
+
+type App struct {
+	dataDir   string
+	threats1h map[string]int // last-hour counts per severity, from the database (threats.go)
+	linkMu    sync.Mutex
+	links     map[string]*linkState
+	opn       *OPN
+	geo       *Geo
+	st        *Store
+	hub       *Hub
+	notif     *Notifier
+
+	mu          sync.RWMutex
+	ifnames     map[string]string // device -> description (vlan0.20 -> WAN)
+	ifnets      []ifNet           // the firewall's own subnets, per interface
+	ifkeys      map[string]string // config key -> description (wan -> WAN)
+	fwIPs       map[string]bool   // the firewall's own addresses
+	fw          []FwEvent
+	pendingFw   []FwEvent
+	digests     map[string]bool
+	digestQ     []string
+	alerts      []Alert
+	sevCache    map[int][2]string
+	secBlock    [60]int64
+	secPass     [60]int64
+	secStamp    [60]int64
+	traffic     map[string][]TrafficSample
+	trafMin     map[string][2]int64
+	trafPrev    float64
+	talkers     []Talker
+	clientSer   []ClientSample
+	clientMin   map[string][2]int64
+	countries   []countryMinute // last countryMins minutes, newest last
+	countryBps  map[string]int64
+	blocked     Blocked
+	health      Health
+	wg          []WGPeer
+	leases      []Lease
+	devices     map[string]Device
+	names       map[string]string // ip -> device name (DHCP)
+	rdns        map[string]string // ip -> reverse DNS name (LAN hosts without lease)
+	rdnsTried   map[string]int64
+	custom      map[string]string // ip -> name set by the user
+	present     map[string]bool   // MACs in the ARP table now
+	streams     map[string]bool
+	minuteTS    int64
+	hosts       *hostCache
+	domains     *domainMap
+	beh         *behaviour // connection habits per device (behaviour.go)
+	ag          *OPN       // AdGuard Home on the firewall, optional (adguard.go)
+	crowdsec    CrowdSec
+	zen         Zenarmor
+	watch       watchState
+	schedDirty  bool // the pause alias must be rewritten for schedules
+	more        More
+	ifSnaps     []ifSnap
+	rules       []RuleUse
+	firmware    Firmware
+	configs     []ConfigChange
+	muted       map[int]string
+	gwMin       map[string]*gwAcc
+	peerMin     map[string]*peerAcc
+	clientCC    map[string]map[string]bool
+	clientSince map[string]int64
+	blockAvg    float64 // blocks/min moving average
+}
+
+func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
+	a := &App{
+		opn: opn, geo: geo, st: st, hub: hub,
+		ifnames: map[string]string{}, ifkeys: map[string]string{}, fwIPs: map[string]bool{},
+		digests: map[string]bool{}, sevCache: map[int][2]string{},
+		traffic: map[string][]TrafficSample{}, trafMin: map[string][2]int64{},
+		clientMin: map[string][2]int64{}, countryBps: map[string]int64{},
+		devices: map[string]Device{}, names: map[string]string{}, rdns: map[string]string{}, rdnsTried: map[string]int64{}, custom: map[string]string{}, present: map[string]bool{}, streams: map[string]bool{},
+		minuteTS: time.Now().Truncate(time.Minute).UnixMilli(),
+		hosts:    newHostCache(), domains: newDomainMap(), muted: map[int]string{}, gwMin: map[string]*gwAcc{}, peerMin: map[string]*peerAcc{},
+		clientCC: map[string]map[string]bool{}, clientSince: map[string]int64{},
+	}
+	a.countries = []countryMinute{{ts: a.minuteTS, bytes: map[string]int64{}, blocks: map[string]int64{}}}
+	return a
+}
+
+func (a *App) Start(ctx context.Context) {
+	a.loadCustomNames()
+	a.loadBehaviour()
+	go a.every(ctx, "connections", time.Minute, a.pollStates)
+	if a.ag != nil {
+		go a.every(ctx, "adguard queries", 20*time.Second, a.pollAdGuard)
+	}
+	go a.every(ctx, "dns history purge", time.Hour, func(context.Context) error { a.purgeDNS(); return nil })
+	// refill the live view from history so a restart does not start empty
+	a.fw = a.st.RecentFw(fwRing)
+	a.alerts = a.queryAlerts(ctx, `ORDER BY ts DESC LIMIT ?`, alertRing)
+	a.loadInterfaces(ctx)
+	go a.every(ctx, "interfaces", 10*time.Minute, a.loadInterfaces)
+	go a.opn.StreamForever(ctx, "firewall log", "/api/diagnostics/firewall/stream_log", 5*time.Minute, a.onFw, a.streamState("firewall"))
+	go a.opn.StreamForever(ctx, "traffic", "/api/diagnostics/traffic/stream/2", time.Minute, a.onTraffic, a.streamState("traffic"))
+	go a.opn.StreamForever(ctx, "cpu", "/api/diagnostics/cpu_usage/stream", time.Minute, a.onCPU, a.streamState("cpu"))
+	go a.every(ctx, "alerts", 5*time.Second, a.pollAlerts)
+	go a.every(ctx, "threat counts", 10*time.Second, a.recountThreats)
+	go a.loopTop(ctx)
+	go a.every(ctx, "health", 10*time.Second, a.pollHealth)
+	go a.every(ctx, "wireguard", 30*time.Second, a.pollWG)
+	go a.every(ctx, "devices", time.Minute, a.pollDevices)
+	go a.every(ctx, "blocked", 5*time.Minute, a.pollBlocked)
+	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
+	go a.ticker(ctx)
+	a.startExtras(ctx)
+	go a.watchLinks(ctx)
+	a.startMore(ctx)
+}
+
+func (a *App) every(ctx context.Context, name string, d time.Duration, fn func(context.Context) error) {
+	for {
+		err := fn(ctx)
+		if err != nil && ctx.Err() == nil {
+			log.Printf("%s: %v", name, err)
+		}
+		if link, ok := linkPollers[name]; ok && ctx.Err() == nil {
+			a.linkResult(link, err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(d):
+		}
+	}
+}
+
+func (a *App) streamState(name string) func(bool) {
+	return func(up bool) {
+		a.mu.Lock()
+		a.streams[name] = up
+		a.mu.Unlock()
+	}
+}
+
+// ---------- pollers ----------
+
+func (a *App) startExtras(ctx context.Context) {
+	a.loadMuted()
+	a.loadClientCountries()
+	a.hosts.run(ctx)
+	a.domains.run(ctx)
+	go a.every(ctx, "dns queries", 20*time.Second, a.pollDNS)
+	go a.every(ctx, "crowdsec", time.Minute, a.pollCrowdSec)
+	go a.every(ctx, "rule usage", 5*time.Minute, a.pollRules)
+	// cheap: reads the result of the last check OPNsense made, it does not start one
+	go a.every(ctx, "firmware", 5*time.Minute, a.pollFirmware)
+	go a.every(ctx, "config", time.Minute, a.pollConfig)
+	go a.every(ctx, "weekly summary", 5*time.Minute, a.checkWeekly)
+}
+
+func (a *App) startMore(ctx context.Context) {
+	a.loadMore()
+	go a.every(ctx, "exposure", 5*time.Minute, a.pollExposure)
+	go a.every(ctx, "logins", time.Minute, a.pollLogins)
+	go a.every(ctx, "certificates", time.Hour, a.pollCerts)
+	go a.every(ctx, "services", time.Minute, a.pollServices)
+	go a.every(ctx, "interface health", time.Minute, a.pollIfHealth)
+	go a.every(ctx, "pause expiry", 30*time.Second, a.expirePauses)
+	go a.every(ctx, "pause schedules", 30*time.Second, a.applySchedules)
+	go a.every(ctx, "data limits", 10*time.Minute, a.checkLimits)
+}
