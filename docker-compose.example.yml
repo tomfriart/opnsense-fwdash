@@ -1,9 +1,11 @@
 # Copy this file to docker-compose.yml, fill in your firewall below, then:
-#   docker compose up -d --build
+#   docker compose up -d
 services:
   fwdash:
-    build: .
-    image: fwdash:local
+    image: ghcr.io/tomfriart/opnsense-fwdash:latest
+    # or build it yourself from this folder (then use: docker compose up -d --build):
+    # build: .
+    # image: fwdash:local
     container_name: fwdash
     restart: unless-stopped
     # hardening: runs as a normal user (65532) from a read-only image with no extra Linux rights
@@ -35,8 +37,9 @@ services:
       # ADGUARD_USER: ""
       # ADGUARD_PASSWORD: ""
     volumes:
-      - ./data:/data           # database and GeoIP files
-      - ./static:/static:ro    # the web page (served from here, so UI edits need no rebuild)
+      - ./data:/data           # database, GeoIP files and backups
+      # when building yourself: serve the page from this folder, so edits need no rebuild
+      # - ./static:/static:ro
     # Unraid only: icon and WebUI link on the Docker page
     # labels:
     #   net.unraid.docker.icon: "http://<docker-host>:8084/icons/icon-512.png"

@@ -1,5 +1,7 @@
 # fwdash
 
+[![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
+
 A live dashboard for an **OPNsense** firewall. It runs as one Docker container and talks
 **directly to the OPNsense API**: no database server, log shipper or other containers needed.
 
@@ -83,14 +85,21 @@ Make sure the rules you want to see in the live log have **Log** enabled.
 
 ### 2. Run it
 
+A ready-made image for amd64 and arm64 is published as `ghcr.io/tomfriart/opnsense-fwdash`
+(`latest`, or a version such as `1.2`).
+
 ```sh
-git clone <this repo> fwdash && cd fwdash
-cp docker-compose.example.yml docker-compose.yml
+mkdir fwdash && cd fwdash
+curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/tomfriart/opnsense-fwdash/main/docker-compose.example.yml
 # edit docker-compose.yml: OPNSENSE_URL, OPNSENSE_KEY, OPNSENSE_SECRET, TZ
 chmod 600 docker-compose.yml   # it contains your API secret
 mkdir -p data && sudo chown 65532:65532 data   # the container runs as user 65532, not root
-docker compose up -d --build
+docker compose up -d
 ```
+
+To build it yourself instead: clone this repository, copy `docker-compose.example.yml` to
+`docker-compose.yml`, switch it to `build: .` as described in the file, and run
+`docker compose up -d --build`.
 
 Open `http://<docker-host>:8084`.
 
@@ -146,7 +155,9 @@ cd go
 go test ./...      # parsers are tested against anonymised OPNsense API samples in testdata/
 ```
 
-Changes in `static/` are live after a browser reload; Go changes need `docker compose up -d --build`.
+With the `./static` folder mounted (see `docker-compose.example.yml`), changes in `static/` are live
+after a browser reload; Go changes need `docker compose up -d --build`. Every push runs the tests and
+the JavaScript lint on GitHub; a push to `main` or a `v*` tag also publishes the Docker image.
 
 ## License
 
