@@ -183,6 +183,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"zenarmor":   a.zen,
 		"rules":      a.rules,
 		"firmware":   a.firmware,
+		"audit":      a.audit,
 		"configs":    a.configs,
 		"muted":      a.muted,
 		"fwIPs":      a.fwIPs,

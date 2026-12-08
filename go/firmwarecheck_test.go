@@ -39,6 +39,7 @@ func TestCheckFirmwareStartsACheck(t *testing.T) {
 	defer srv.Close()
 	a, _ := newTestApp(t)
 	a.opn = NewOPN(srv.URL, "k", "s", false)
+	a.auditAt = time.Now() // the audit has its own test
 	if err := a.checkFirmware(t.Context()); err != nil {
 		t.Fatal(err)
 	}

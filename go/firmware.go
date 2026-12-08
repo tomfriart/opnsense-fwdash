@@ -142,41 +142,60 @@ var firmwareWait = 5 * time.Second
 
 // checkFirmware makes OPNsense look for updates (System → Firmware → Check for
 // updates), waits for it to finish and reads the result. OPNsense itself only
-// checks when someone opens its dashboard. It does nothing while an update or
-// another firmware action is running.
+// checks when someone opens its dashboard. Every auditEvery it then also runs
+// the security audit; the two never run at the same time.
 func (a *App) checkFirmware(ctx context.Context) error {
-	running := func() (bool, error) {
-		var st struct {
-			Status string `json:"status"`
-		}
-		err := a.opn.Get(ctx, "/api/core/firmware/upgradestatus", &st)
-		return st.Status == "running", err
-	}
-	if busy, err := running(); err != nil || busy {
+	if _, ran, err := a.firmwareRun(ctx, "/api/core/firmware/check"); err != nil || !ran {
 		return err
+	}
+	if err := a.pollFirmware(ctx); err != nil {
+		return err
+	}
+	a.mu.Lock()
+	due := time.Since(a.auditAt) >= auditEvery
+	a.mu.Unlock()
+	if !due {
+		return nil
+	}
+	return a.runAudit(ctx)
+}
+
+// firmwareRun starts a firmware action (check, audit) and waits until it is
+// done; it returns the action's log. ran is false when it did not start
+// because an update or another action is running.
+func (a *App) firmwareRun(ctx context.Context, path string) (log string, ran bool, err error) {
+	var st struct {
+		Status string `json:"status"`
+		Log    string `json:"log"`
+	}
+	get := func() error {
+		st.Status, st.Log = "", ""
+		return a.opn.Get(ctx, "/api/core/firmware/upgradestatus", &st)
+	}
+	if err := get(); err != nil || st.Status == "running" {
+		return "", false, err
 	}
 	var res struct {
 		Status string `json:"status"`
 	}
-	if err := a.opn.Post(ctx, "/api/core/firmware/check", nil, &res); err != nil {
-		return err
+	if err := a.opn.Post(ctx, path, nil, &res); err != nil {
+		return "", false, err
 	}
 	if res.Status != "ok" {
-		return fmt.Errorf("firmware check: %q", res.Status)
+		return "", false, fmt.Errorf("%s: %q", path, res.Status)
 	}
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		select {
 		case <-ctx.Done():
-			return nil
+			return "", false, nil
 		case <-time.After(firmwareWait):
 		}
-		busy, err := running()
-		if err == nil && !busy {
-			return a.pollFirmware(ctx)
+		if err := get(); err == nil && st.Status != "running" {
+			return st.Log, true, nil
 		}
 		if time.Now().After(deadline) {
-			return fmt.Errorf("firmware check still running after 5 minutes")
+			return "", false, fmt.Errorf("%s still running after 5 minutes", path)
 		}
 	}
 }

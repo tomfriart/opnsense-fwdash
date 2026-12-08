@@ -105,6 +105,8 @@ type App struct {
 	ifSnaps     []ifSnap
 	rules       []RuleUse
 	firmware    Firmware
+	audit       Audit
+	auditAt     time.Time
 	configs     []ConfigChange
 	muted       map[int]string
 	gwMin       map[string]*gwAcc
