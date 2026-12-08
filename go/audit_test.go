@@ -52,7 +52,7 @@ func TestAuditNotifiesOnlyNewOnes(t *testing.T) {
 		t.Fatalf("fixed by: %+v", a.audit.Vulns)
 	}
 	n := notes(t, st, "vulnerable")
-	if len(n) != 1 || !strings.Contains(n[0], "zstd 1.5.7_2: Zstandard -- first flaw (+1 more) (CVE-2099-0002, CVE-2099-0003) · fixed by the pending update (1.5.8)") || !strings.Contains(n[0], "python313 3.13.1") {
+	if len(n) != 1 || !strings.Contains(n[0], "zstd 1.5.7_2: Zstandard -- first flaw (+1 more) (CVE-2099-0002, CVE-2099-0003) · the pending OPNsense update installs 1.5.8") || !strings.Contains(n[0], "python313 3.13.1") {
 		t.Fatalf("%q", n)
 	}
 	au, _ = ParseAudit(auditLog) // the same again: nothing new

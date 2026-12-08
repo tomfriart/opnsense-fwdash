@@ -191,6 +191,7 @@ table.mini-t td{padding:6px 4px;border-bottom:1px solid #172033;vertical-align:t
 .cfg .ev span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #opnStatus dl{display:grid;grid-template-columns:100px 1fr;gap:8px 12px;margin:0;font-size:13px;align-items:center}
 #opnStatus dt{color:var(--soft)}#opnStatus dd{margin:0}
+#opnStatus dt.top{align-self:start}#opnStatus .vpkg .tag{white-space:nowrap}#opnStatus .vpkg{padding:8px 0 2px;border-top:1px solid var(--line);margin-top:6px}#opnStatus .vadv{margin-top:4px;line-height:1.4}#opnStatus .vadv a{color:var(--text)}#opnStatus .vcves{display:flex;flex-wrap:wrap;gap:2px 10px;margin-top:2px;font-size:12px}#opnStatus .vcves a{color:#7dd3fc}
 table.mini-t{table-layout:fixed}table.mini-t td:first-child{width:52%;overflow-wrap:anywhere}table.mini-t td:last-child{width:78px}
 .note{position:relative}
 .ndel{flex:none;align-self:flex-start;width:28px;height:28px;border-radius:6px;border:1px solid transparent;background:none;color:var(--soft);font-size:18px;line-height:1;cursor:pointer}

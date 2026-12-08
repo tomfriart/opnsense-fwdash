@@ -107,6 +107,7 @@ function connect() {
   on('crowdsec', (c) => { S.crowdsec = c; mark('crowdsec'); });
   on('rules', (r) => { S.rules = r; mark('rules'); });
   on('firmware', (f) => { S.firmware = f; mark('opn'); });
+  on('audit', (a) => { S.audit = a; mark('opn'); });
   on('config', (c) => { S.configs = c; mark('opn'); });
   on('muted', (m) => { S.muted = m || {}; mark('threats', 'kpis'); loadPinned(); loadThreats(); });
   on('pinned', () => loadPinned());
@@ -134,7 +135,7 @@ async function boot() {
       fw: s.fw || [], alerts: s.alerts || [], kpi: s.kpi || {}, traffic: s.traffic || {}, talkers: s.talkers || [],
       clientSer: s.clientSer || [], geo: s.geo || [], blocked: s.blocked || {}, health: s.health || {}, wg: s.wg || [],
       devices: s.devices || [], names: s.names || {}, streams: s.streams || {}, lastData: Date.now(),
-      crowdsec: s.crowdsec || {}, rules: s.rules || [], firmware: s.firmware || {}, configs: s.configs || [],
+      crowdsec: s.crowdsec || {}, rules: s.rules || [], firmware: s.firmware || {}, audit: s.audit || {}, configs: s.configs || [],
       muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [],
       zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
     });

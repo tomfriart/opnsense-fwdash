@@ -4,6 +4,32 @@ import { S, R } from './state.js';
 import { openDrawer, closeBtn, confirmBox } from './ui.js';
 
 // --------------- OPNsense status and config changes ---------------
+const CVE_ID = /^CVE-\d{4}-\d{4,}$/;
+const extLink = (url, text, cls = '') => `<a${cls ? ` class="${cls}"` : ''} href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Known vulnerabilities (CVEs) in the installed packages, from OPNsense's
+// security audit, which fwdash runs every 6 hours.
+function auditRows() {
+  const a = S.audit || {};
+  if (!a.checked) return '<dt>Security</dt><dd class="muted small">Not checked yet: fwdash runs OPNsense\'s security audit every 6 hours</dd>';
+  const when = `<dt>Last audit</dt><dd class="muted small" title="${esc(new Date(a.checked).toLocaleString())}">${ago(a.checked)}</dd>`;
+  const v = a.vulns || [];
+  if (!v.length) return '<dt>Security</dt><dd><span class="tag grn">No known vulnerabilities</span></dd>' + when;
+  const pkgs = [...new Set(v.map((x) => x.name))];
+  const newer = pkgs.filter((n) => v.some((x) => x.name === n && x.fixedBy)).length;
+  const sub = newer === pkgs.length ? (pkgs.length === 1 ? 'The pending update installs a newer version of it.' : 'The pending update installs a newer version of each.')
+    : newer ? `The pending update installs a newer version of ${newer} of them.` : 'No newer version is available yet.';
+  const body = pkgs.map((n) => {
+    const list = v.filter((x) => x.name === n);
+    const fix = list[0].fixedBy;
+    return `<div class="vpkg"><div><span class="mono">${esc(n)} ${esc(list[0].version)}</span> ${fix ? `<span class="tag grn" title="the pending OPNsense update installs this version">update → ${esc(fix)}</span>` : '<span class="tag gry">no newer version yet</span>'}</div>
+      ${list.map((x) => `<div class="vadv">${/^https:\/\//.test(x.url || '') ? extLink(x.url, esc(x.title)) : esc(x.title)}${(x.cves || []).length ? `<div class="vcves">${x.cves.map((c) => (CVE_ID.test(c) ? extLink('https://www.cve.org/CVERecord?id=' + c, c, 'mono') : `<span class="mono">${esc(c)}</span>`)).join('')}</div>` : ''}</div>`).join('')}</div>`;
+  }).join('');
+  return `<dt class="top">Security</dt><dd><span class="tag red">${plural(v.length, 'known vulnerability', 'known vulnerabilities')}</span><div class="muted small" style="margin-top:4px">In ${plural(pkgs.length, 'package', 'packages')}. ${sub}</div></dd>
+    <dt class="top">Affected</dt><dd class="small"><details${pkgs.length <= 3 ? ' open' : ''}><summary>${plural(pkgs.length, 'package', 'packages')} · ${plural(new Set(v.flatMap((x) => x.cves || [])).size, 'CVE', 'CVEs')}</summary>${body}</details></dd>` + when;
+}
+
 R.opn = () => {
   const f = S.firmware || {};
   const upd = f.status === 'update' || f.status === 'upgrade';
@@ -14,7 +40,8 @@ R.opn = () => {
       ${upd && (f.packages || []).length ? `<dt>Packages</dt><dd class="small"><details${f.packages.length <= 6 ? ' open' : ''}><summary>${f.packages.length} package${f.packages.length > 1 ? 's' : ''}${f.updateReboots ? ' · <b style="color:#fbbf24">reboots</b>' : ''}</summary>
         ${f.packages.map((p) => `<div class="mono">${esc(p.name)} <span class="muted">${p.kind === 'upgrade' || p.kind === 'downgrade' ? esc(p.from) + ' → ' + esc(p.to) : p.kind === 'remove' ? esc(p.from) + ' (removed)' : esc(p.to) + ' (' + esc(p.kind) + ')'}</span></div>`).join('')}</details></dd>` : ''}
       ${f.major ? `<dt>Major upgrade</dt><dd><span class="tag yel">${esc(f.major)} available</span></dd>` : ''}
-      <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd></dl>` : '<div class="empty">Waiting…</div>';
+      <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd>
+      ${auditRows()}</dl>` : '<div class="empty">Waiting…</div>';
   const c = S.configs || [];
   $('#cfgList').innerHTML = c.length ? c.slice(0, 10).map((x) => `<div class="ev${x.id ? ' clickable' : ''}"${x.id ? ` data-cfg="${esc(x.id)}" tabindex="0"` : ''}><span class="mono muted" title="${esc(new Date(x.ts).toLocaleString())}">${ago(x.ts)}</span><span title="${esc(x.desc)}">${esc(x.desc)}</span><span class="muted small">${esc((x.user || '').split('@')[0])}</span></div>`).join('')
     : '<div class="empty">No changes recorded.</div>';

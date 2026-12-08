@@ -119,9 +119,9 @@ func auditText(list []Vuln) string {
 			fmt.Fprintf(&b, " (%s)", strings.Join(cves, ", "))
 		}
 		if p.fixedBy != "" {
-			fmt.Fprintf(&b, " · fixed by the pending update (%s)", p.fixedBy)
+			fmt.Fprintf(&b, " · the pending OPNsense update installs %s", p.fixedBy)
 		} else {
-			b.WriteString(" · no fix available yet")
+			b.WriteString(" · no newer version available yet")
 		}
 		b.WriteString("\n")
 	}

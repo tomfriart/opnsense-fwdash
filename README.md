@@ -7,13 +7,19 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 
 ![fwdash overview](docs/screenshots/overview.png)
 
-<sub>Screenshots use anonymised data: names, addresses and domains are replaced with examples.</sub>
+<sub>Screenshots use made-up data: every name, address, domain and number is an example.</sub>
 
 ## What it shows
 
-- **Live firewall log** (pass / block) with filters, and **Suricata threats**, grouped per sender.
+- **At a glance**: blocks and passes per minute, threats in the last hour, internet download and
+  upload right now with a graph of the last 15 minutes, and the countries your GeoIP rule blocks
+- **Live firewall log** (pass / block) with filters, and **Suricata threats**, grouped per sender;
+  mute a noisy signature with one click.
   Behind a reverse proxy of your own (say a VPS reached over WireGuard) the real sender is shown,
   taken from the proxy's `X-Forwarded-For` header in Suricata's alert
+- **IP details** for any address: country, owner (AS), reverse DNS, first and last seen, blocks per
+  hour, ports tried and recent events, with **Block this IP**
+- **Top blocked** source IPs, targeted ports and the rules that block most
 - **World map** of traffic per country, with the countries your GeoIP rule blocks hatched;
   click a country to allow or block it. In the 1 h / 24 h / 7 d views a red dot per country shows the
   number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
@@ -25,8 +31,12 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   when they go offline or come back
 - **Exposure**: port forwards and WAN rules that let traffic in
 - Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
-  DHCP pool usage, temperature, services (with restart), firmware updates, certificate expiry,
-  logins, configuration changes with a diff view
+  DHCP pool usage, temperature, services (with restart), certificate expiry, logins,
+  configuration changes with a diff view
+- **Updates and known vulnerabilities**: fwdash makes OPNsense look for updates every hour and
+  lists the packages a pending update changes. Every 6 hours it runs OPNsense's security audit,
+  which checks the installed packages against the FreeBSD vulnerability database, and shows each
+  vulnerable package with links to its CVEs and whether the pending update installs a newer version
 - **Configuration history**: fwdash keeps its own copy of the OPNsense configuration each time it
   changes (up to 400 days, secrets not stored) and compares any two versions by section, item and
   field; an urgent alert when IDS settings, firewall rules, port forwards, aliases, users, admin
@@ -36,9 +46,18 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
 - **Zenarmor**: engine health, threats detected / blocked, threat categories, top apps and hosts;
   alerts for malware or phishing detections and when Zenarmor stops or goes into bypass
+- **DNS per device** (from AdGuard Home or the Unbound query log): the domains each device looks up,
+  devices that skip your DNS (their own DNS server or encrypted DNS), and devices that suddenly
+  use a network or service they never used before
 - **Monthly data use** per device with optional limits
-- **Notifications** to ntfy, Telegram or Discord, with quiet hours and your own alert rules
-- History (1 h / 24 h / 7 d), CSV export, customisable layout, installable as a web app on phones
+- **Notifications** to ntfy, Telegram or Discord, with quiet hours, a weekly summary and your own
+  alert rules. Each alert can be turned on or off: high-severity threats, new devices, a device
+  talking to a new country or using a new service, DNS bypass, a device over a bandwidth limit,
+  WAN down or packet loss, block spikes, WireGuard peers offline, CrowdSec bans, Zenarmor,
+  configuration changes, OPNsense updates, new known vulnerabilities, logins, certificates about to
+  expire, services that stop, DHCP pools almost full, monthly data limits and watched devices
+- History (1 h, 24 h, 7 d, 30 d, 1 y), CSV export, customisable layout, installable as a web app
+  on phones
 
 ## Screenshots
 
@@ -51,7 +70,7 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 | ![Device details](docs/screenshots/device.png) | ![Exposure, logins and certificates](docs/screenshots/exposure-security.png) |
 | **Device details** · pause internet, live connections | **Exposure**, **logins** and **certificates** |
 | ![Connection quality and OPNsense health](docs/screenshots/health.png) | <img src="docs/screenshots/phone.png" alt="Phone view" width="260"> |
-| **Connection quality** and **OPNsense health** | **Phone** · installable as a home-screen app |
+| **Connection quality**, OPNsense **updates** and **known vulnerabilities** | **Phone** · installable as a home-screen app |
 
 ## Requirements
 
@@ -73,6 +92,9 @@ Read access used by the dashboard:
 - Services: Intrusion Detection, Unbound, Kea DHCP
 - VPN: WireGuard, System: Firmware, Configuration history, Certificates
 - (plugins) CrowdSec, Zenarmor, ACME client
+
+System: Firmware also lets fwdash start OPNsense's update check and security audit; neither
+installs anything.
 
 Needed for the actions (Block IP, pause internet, GeoIP edit, unban, service restart,
 closing connections): Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,
@@ -130,7 +152,11 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - **Block this IP** adds addresses to an alias `fwdash_blocklist`; create that alias and a
   WAN block rule that uses it.
 - DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.
-- The WAN speed, WAN-down alert and exposure view look for an interface / gateway named "WAN".
+- The internet speed, WAN-down alert and exposure view look for an interface / gateway named "WAN".
+- The security audit is the one in OPNsense under System > Firmware > Run an audit > Security.
+  A package marked "update → version" gets that newer version from the pending OPNsense update;
+  that usually fixes the advisory, but the audit itself does not say so. Run the audit again after
+  updating (or wait for fwdash's next one) to be sure.
 - The page has no login. Run it on a trusted network only, or put it behind a reverse proxy
   with authentication.
 - Other websites open in your browser cannot use fwdash: requests from another site and requests

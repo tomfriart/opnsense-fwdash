@@ -3,7 +3,7 @@
 import { $, esc, num, ago, api, post } from './util.js';
 import { S, R, mark } from './state.js';
 import { openDrawer, closeBtn, msg } from './ui.js';
-const NCOLOR = { dns_bypass: '#fbbf24', new_behaviour: '#fbbf24', zenarmor_threat: '#fb7185', zenarmor_down: '#f43f5e', threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', config_drift: '#f43f5e', conn_lost: '#f43f5e', firmware_update: '#2dd4bf', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
+const NCOLOR = { dns_bypass: '#fbbf24', new_behaviour: '#fbbf24', zenarmor_threat: '#fb7185', zenarmor_down: '#f43f5e', threat_high: '#fb7185', new_device: '#fbbf24', client_bw: '#38bdf8', wan_down: '#f43f5e', block_spike: '#fb923c', wg_offline: '#64748b', new_country: '#fbbf24', config_change: '#a78bfa', config_drift: '#f43f5e', conn_lost: '#f43f5e', firmware_update: '#2dd4bf', vulnerable: '#fb7185', crowdsec_ban: '#fb7185', weekly_summary: '#38bdf8', login_failed: '#f43f5e', login_success: '#64748b', cert_expiry: '#fbbf24', service_down: '#f43f5e', dhcp_pool: '#fb923c', data_limit: '#38bdf8', custom_rule: '#a78bfa' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 function noteHTML(n) {
   return `<div class="note"><span class="dot" style="background:${NCOLOR[n.kind] || '#64748b'}"></span><div style="flex:1;min-width:0">
@@ -17,7 +17,7 @@ async function openNotify() {
   let d;
   try { d = await api('/api/notify'); } catch (err) { $('#drawerBody').insertAdjacentHTML('beforeend', `<div class="status err">${esc(err.message)}</div>`); return; }
   const c = d.settings;
-  const order = ['threat_high', 'new_device', 'new_country', 'new_behaviour', 'dns_bypass', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'config_change', 'config_drift', 'conn_lost', 'firmware_update', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
+  const order = ['threat_high', 'new_device', 'new_country', 'new_behaviour', 'dns_bypass', 'client_bw', 'wan_down', 'block_spike', 'wg_offline', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'config_change', 'config_drift', 'conn_lost', 'firmware_update', 'vulnerable', 'weekly_summary', 'login_failed', 'login_success', 'cert_expiry', 'service_down', 'dhcp_pool', 'data_limit', 'custom_rule'];
   openDrawer(`<div class="head"><h1>Notifications</h1>${closeBtn}</div>
     <section><div class="head" style="margin-bottom:8px"><h2 style="font-size:14px">Recent · <span id="nTotal">${num(d.total)}</span> stored</h2>
         <button type="button" class="btn" id="nClear"${d.total ? '' : ' hidden'}>Clear all</button></div>

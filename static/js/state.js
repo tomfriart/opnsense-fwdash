@@ -8,7 +8,7 @@ export const S = {
   act: 'all', iface: '', search: '', cc: '', dir: 'down', chartIf: 'WAN', flowClient: '', showLow: false,
   recentPins: [], unread: 0, freshKeys: new Set(), mapPts: null,
   // OPNsense, CrowdSec, Zenarmor, rules and devices
-  crowdsec: {}, rules: [], firmware: {}, configs: [], muted: {}, fwIPs: [], dnsClients: [], dnsBypass: [], zen: {},
+  crowdsec: {}, rules: [], firmware: {}, audit: {}, configs: [], muted: {}, fwIPs: [], dnsClients: [], dnsBypass: [], zen: {},
   ruleFilter: 'all', gwRange: '24h', gwName: '', gw: null,
   hideFw: localStorage.getItem('fwdash.hideFw') !== '0',
   more: { exposure: [], logins: [], certs: [], services: [], ifHealth: [], pools: [], temps: [], paused: {}, customRules: [], limits: {} },
