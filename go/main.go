@@ -57,6 +57,11 @@ func main() {
 	app := NewApp(opn, geo, st, hub)
 	app.notif = NewNotifier(st, hub)
 	app.dataDir = dataDir
+	proxies, err := parseNets(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		log.Fatalf("TRUSTED_PROXIES: %v", err)
+	}
+	app.proxies = proxies
 	if u := os.Getenv("ADGUARD_URL"); u != "" {
 		app.ag = NewOPN(firewallURL(u), os.Getenv("ADGUARD_USER"), os.Getenv("ADGUARD_PASSWORD"), env("OPNSENSE_INSECURE_TLS", "false") == "true")
 	}

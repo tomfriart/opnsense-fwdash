@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 )
@@ -120,8 +121,24 @@ func (a *App) pollFirmware(ctx context.Context) error {
 	if fw.Version != "" { // after an update, show the new version right away
 		a.health.Version = "OPNsense " + fw.Version
 	}
+	// which vulnerable packages the pending update replaces follows the update,
+	// not the time of the audit
+	au := withFixes(a.audit, fw)
+	fixesChanged := !sameFixes(au, a.audit)
+	a.audit = au
+	// the audit was made on another version: audit again now, not in hours
+	updated := fw.Version != "" && a.auditVer != "" && fw.Version != a.auditVer
 	a.mu.Unlock()
 	a.hub.Send("firmware", fw)
+	if fixesChanged {
+		a.hub.Send("audit", au)
+	}
+	if updated {
+		select {
+		case a.fwKick <- struct{}{}:
+		default:
+		}
+	}
 	if fw.Status == "update" || fw.Status == "upgrade" {
 		// the package list is part of what counts as "new": a different set of packages notifies again
 		text := fw.UpdateText()
@@ -140,10 +157,32 @@ func (a *App) pollFirmware(ctx context.Context) error {
 // firmwareWait is how often checkFirmware asks whether OPNsense's check is done.
 var firmwareWait = 5 * time.Second
 
+// firmwareLoop checks for updates every hour, and right away when OPNsense was
+// updated (pollFirmware kicks it), so the security audit follows the update.
+func (a *App) firmwareLoop(ctx context.Context) {
+	a.loadAudit()
+	for {
+		if err := a.checkFirmware(ctx); err != nil && ctx.Err() == nil {
+			log.Printf("firmware check: %v", err)
+		}
+		select { // a kick sent during this round was for this round
+		case <-a.fwKick:
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		case <-a.fwKick:
+		}
+	}
+}
+
 // checkFirmware makes OPNsense look for updates (System → Firmware → Check for
 // updates), waits for it to finish and reads the result. OPNsense itself only
-// checks when someone opens its dashboard. Every auditEvery it then also runs
-// the security audit; the two never run at the same time.
+// checks when someone opens its dashboard. Every auditEvery, and after an
+// update of OPNsense, it then also runs the security audit; the two never run
+// at the same time.
 func (a *App) checkFirmware(ctx context.Context) error {
 	if _, ran, err := a.firmwareRun(ctx, "/api/core/firmware/check"); err != nil || !ran {
 		return err
@@ -151,9 +190,9 @@ func (a *App) checkFirmware(ctx context.Context) error {
 	if err := a.pollFirmware(ctx); err != nil {
 		return err
 	}
-	a.mu.Lock()
-	due := time.Since(a.auditAt) >= auditEvery
-	a.mu.Unlock()
+	a.mu.RLock()
+	due := time.Since(a.auditAt) >= auditEvery || (a.firmware.Version != "" && a.firmware.Version != a.auditVer)
+	a.mu.RUnlock()
 	if !due {
 		return nil
 	}
@@ -163,7 +202,7 @@ func (a *App) checkFirmware(ctx context.Context) error {
 // firmwareRun starts a firmware action (check, audit) and waits until it is
 // done; it returns the action's log. ran is false when it did not start
 // because an update or another action is running.
-func (a *App) firmwareRun(ctx context.Context, path string) (log string, ran bool, err error) {
+func (a *App) firmwareRun(ctx context.Context, path string) (out string, ran bool, err error) {
 	var st struct {
 		Status string `json:"status"`
 		Log    string `json:"log"`
@@ -175,6 +214,10 @@ func (a *App) firmwareRun(ctx context.Context, path string) (log string, ran boo
 	if err := get(); err != nil || st.Status == "running" {
 		return "", false, err
 	}
+	// until OPNsense starts the action, upgradestatus still shows the previous
+	// one; this action is done when its own log is complete
+	before := st.Log
+	seenRunning := false
 	var res struct {
 		Status string `json:"status"`
 	}
@@ -191,8 +234,12 @@ func (a *App) firmwareRun(ctx context.Context, path string) (log string, ran boo
 			return "", false, nil
 		case <-time.After(firmwareWait):
 		}
-		if err := get(); err == nil && st.Status != "running" {
-			return st.Log, true, nil
+		if err := get(); err == nil {
+			if st.Status == "running" {
+				seenRunning = true
+			} else if strings.Contains(st.Log, "***DONE***") && (seenRunning || st.Log != before) {
+				return st.Log, true, nil
+			}
 		}
 		if time.Now().After(deadline) {
 			return "", false, fmt.Errorf("%s still running after 5 minutes", path)

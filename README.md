@@ -16,7 +16,7 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **Live firewall log** (pass / block) with filters, and **Suricata threats**, grouped per sender;
   mute a noisy signature with one click.
   Behind a reverse proxy of your own (say a VPS reached over WireGuard) the real sender is shown,
-  taken from the proxy's `X-Forwarded-For` header in Suricata's alert
+  taken from the proxy's `X-Forwarded-For` header in Suricata's alert (see `TRUSTED_PROXIES`)
 - **IP details** for any address: country, owner (AS), reverse DNS, first and last seen, blocks per
   hour, ports tried and recent events, with **Block this IP**
 - **Top blocked** source IPs, targeted ports and the rules that block most
@@ -138,6 +138,7 @@ Open `http://<docker-host>:8084`.
 | `TZ` | UTC | time zone for quiet hours and reports |
 | `HTTP_PORT` | `8080` | port inside the container |
 | `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
+| `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel (a VPS that forwards to you). Other devices could put any address in that header, so it is not trusted from them |
 
 Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
 

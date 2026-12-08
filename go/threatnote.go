@@ -81,6 +81,52 @@ func (a *App) localNet(p net.IP) (label string, tunnel, ok bool) {
 	return "", false, false
 }
 
+// trustedProxy tells whether an alert's source may name the real sender in
+// its X-Forwarded-For header: an address in TRUSTED_PROXIES or, when that is
+// not set, any address on a WireGuard or OpenVPN tunnel (a VPS that forwards
+// to you). Any other device could put any address in that header.
+func (a *App) trustedProxy(src string) bool {
+	p := net.ParseIP(src)
+	if p == nil {
+		return false
+	}
+	if len(a.proxies) > 0 {
+		for _, n := range a.proxies {
+			if n.Contains(p) {
+				return true
+			}
+		}
+		return false
+	}
+	_, tunnel, ok := a.localNet(p)
+	return ok && tunnel
+}
+
+// parseNets reads a list of addresses and networks ("10.99.0.2, 192.168.1.0/24").
+func parseNets(s string) ([]*net.IPNet, error) {
+	var out []*net.IPNet
+	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
+		if !strings.Contains(f, "/") {
+			ip := net.ParseIP(f)
+			if ip == nil {
+				return nil, fmt.Errorf("%q is not an address or network", f)
+			}
+			bits := 128
+			if ip.To4() != nil {
+				ip, bits = ip.To4(), 32
+			}
+			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
+			continue
+		}
+		_, n, err := net.ParseCIDR(f)
+		if err != nil {
+			return nil, fmt.Errorf("%q is not an address or network", f)
+		}
+		out = append(out, n)
+	}
+	return out, nil
+}
+
 // proxyVia names how a real sender's traffic came in, from the proxy's
 // address: its tunnel ("VPSTunnel (wg3)"), else the proxy's name or address.
 func (a *App) proxyVia(proxy string) string {

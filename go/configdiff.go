@@ -68,7 +68,7 @@ const hidden = "••••••"
 // says what it is: Intrusion Detection keeps the abuse.ch key as
 // <property>abuse_ch.token</property><value>…</value>.
 var (
-	secretName = regexp.MustCompile(`(?i)pass|secret|psk|priv|key|token|auth|cookie|salt|seed|otp|hash|community`)
+	secretName = regexp.MustCompile(`(?i)pass|pw|secret|psk|shared|prv|priv|key|token|auth|cookie|salt|seed|otp|hash|community|tls|cert|crt`)
 	propTag    = regexp.MustCompile(`<(?:property|name)>([^<]*)</(?:property|name)>`)
 	valueTag   = regexp.MustCompile(`(<value>)(<!\[CDATA\[.*?\]\]>|[^<]*)(</value>)`)
 	pairRe     = regexp.MustCompile(`(?s)<(?:property|name)>([^<]*)</(?:property|name)>\s*<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>|<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>\s*<(?:property|name)>([^<]*)</(?:property|name)>`)
@@ -118,6 +118,19 @@ func redactDiff(lines []string) []string {
 		prefix, body := "", l
 		if l != "" && (l[0] == '+' || l[0] == '-' || l[0] == ' ') {
 			prefix, body = l[:1], l[1:]
+		}
+		// a <value> that runs over several lines, after a <property>/<name>
+		// naming a secret (a key in CDATA, a PEM block)
+		if open == "" {
+			if k := strings.Index(body, "<value>"); k >= 0 && !strings.Contains(body[k:], "</value>") && (secretPair(body[:k]) || secretPair(near(i, -1))) {
+				res := body[:k+len("<value>")]
+				if strings.TrimSpace(body[k+len("<value>"):]) != "" {
+					res += hidden
+				}
+				lines[i] = prefix + res
+				open = "value"
+				continue
+			}
 		}
 		var out strings.Builder
 		for body != "" {

@@ -6,15 +6,30 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"log"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // auditEvery is how often fwdash asks OPNsense for a security audit. The
-// vulnerability database changes about daily.
+// vulnerability database changes about daily. An update of OPNsense runs one
+// sooner (see pollFirmware).
 const auditEvery = 6 * time.Hour
+
+// auditMaxPkgs is how many packages one notification lists.
+const auditMaxPkgs = 15
+
+const auditStart = "***GOT REQUEST TO AUDIT SECURITY***"
+
+// pkg ends a finished audit with "4 problem(s) in 3 package(s) found." (older
+// versions: "0 problem(s) in the installed packages found."). Without it the
+// audit did not run to the end, e.g. the database could not be downloaded.
+var auditSummary = regexp.MustCompile(`(?m)^(\d+) problem\(s\) in (?:\d+ )?(?:the )?(?:installed )?package(?:\(s\)|s) found`)
 
 // Vuln is one advisory for one installed package.
 type Vuln struct {
@@ -27,37 +42,42 @@ type Vuln struct {
 }
 
 type Audit struct {
-	Checked int64  `json:"checked"` // ms; 0 = no audit yet
-	Vulns   []Vuln `json:"vulns"`
+	Checked  int64  `json:"checked"`  // ms; 0 = no audit yet
+	Problems int    `json:"problems"` // as pkg counts them
+	Vulns    []Vuln `json:"vulns"`
 }
 
 // ParseAudit reads the log of a finished security audit. ok is false when the
-// log is not (all of) an audit.
+// log is not a complete audit.
 func ParseAudit(log string) (au Audit, ok bool) {
-	if !strings.Contains(log, "***GOT REQUEST TO AUDIT SECURITY***") || !strings.Contains(log, "***DONE***") {
+	if !strings.Contains(log, auditStart) || !strings.Contains(log, "***DONE***") {
 		return au, false
 	}
+	sum := auditSummary.FindStringSubmatch(log)
+	if sum == nil {
+		return au, false
+	}
+	au.Problems, _ = strconv.Atoi(sum[1])
 	au.Vulns = []Vuln{}
 	name, version := "", ""
 	var cur *Vuln
+	next := false // the next indented line starts an advisory
 	for _, l := range strings.Split(log, "\n") {
 		t := strings.TrimSpace(l)
+		indented := t != "" && (l[0] == ' ' || l[0] == '\t')
 		switch {
-		case strings.HasSuffix(t, " is vulnerable:") && !strings.HasPrefix(l, " "):
+		case !indented && strings.HasSuffix(t, " is vulnerable:"):
 			pkg := strings.TrimSuffix(t, " is vulnerable:")
 			name, version = pkg, ""
 			if i := strings.LastIndex(pkg, "-"); i > 0 {
 				name, version = pkg[:i], pkg[i+1:]
 			}
-			cur = nil
-		case name == "" || t == "":
-			cur = nil
-			if t == "" {
-				continue
-			}
-			if !strings.HasPrefix(l, " ") {
-				name = ""
-			}
+			cur, next = nil, true
+		case t == "": // a blank line inside a package: another advisory may follow
+			cur, next = nil, name != ""
+		case !indented:
+			name, cur, next = "", nil, false
+		case name == "":
 		case strings.HasPrefix(t, "CVE:"):
 			if cur != nil {
 				cur.CVEs = append(cur.CVEs, strings.TrimSpace(strings.TrimPrefix(t, "CVE:")))
@@ -66,12 +86,11 @@ func ParseAudit(log string) (au Audit, ok bool) {
 			if cur != nil {
 				cur.URL = strings.TrimSpace(strings.TrimPrefix(t, "WWW:"))
 			}
-		case strings.HasPrefix(l, " "):
+		case next:
 			au.Vulns = append(au.Vulns, Vuln{Name: name, Version: version, Title: t, CVEs: []string{}})
-			cur = &au.Vulns[len(au.Vulns)-1]
-		default:
-			name, cur = "", nil
+			cur, next = &au.Vulns[len(au.Vulns)-1], false
 		}
+		// any other indented line (dependent packages, notes) is not an advisory
 	}
 	return au, true
 }
@@ -79,7 +98,38 @@ func ParseAudit(log string) (au Audit, ok bool) {
 // id names one advisory for one package, to see which ones are new.
 func (v Vuln) id() string { return v.Name + " " + v.URL + " " + v.Title }
 
-// auditText is the notification text: one line per package.
+// withFixes marks, on a copy, which vulnerable packages the pending update
+// gives a newer version.
+func withFixes(au Audit, fw Firmware) Audit {
+	fixes := map[string]string{}
+	for _, p := range fw.Packages {
+		if p.Kind == "upgrade" {
+			fixes[p.Name] = p.To
+		}
+	}
+	out := au
+	out.Vulns = make([]Vuln, len(au.Vulns))
+	for i, v := range au.Vulns {
+		v.FixedBy = fixes[v.Name]
+		out.Vulns[i] = v
+	}
+	return out
+}
+
+func sameFixes(a, b Audit) bool {
+	if len(a.Vulns) != len(b.Vulns) {
+		return false
+	}
+	for i := range a.Vulns {
+		if a.Vulns[i].FixedBy != b.Vulns[i].FixedBy {
+			return false
+		}
+	}
+	return true
+}
+
+// auditText is the notification text: one line per package, at most
+// auditMaxPkgs of them.
 func auditText(list []Vuln) string {
 	type pkg struct {
 		version, fixedBy string
@@ -102,7 +152,11 @@ func auditText(list []Vuln) string {
 	}
 	sort.Strings(names)
 	var b strings.Builder
-	for _, n := range names {
+	for i, n := range names {
+		if i == auditMaxPkgs {
+			fmt.Fprintf(&b, "… and %d more packages (see the OPNsense panel in fwdash)\n", len(names)-auditMaxPkgs)
+			break
+		}
 		p := by[n]
 		cves := make([]string, 0, len(p.cves))
 		for c := range p.cves {
@@ -128,22 +182,14 @@ func auditText(list []Vuln) string {
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
-// setAudit keeps a finished audit, marks what the pending update fixes and
+// setAudit keeps a finished audit, made while OPNsense ran version ver, and
 // notifies about advisories that were not there at the previous audit.
-func (a *App) setAudit(au Audit) {
+func (a *App) setAudit(au Audit, ver string) {
 	a.mu.Lock()
-	fixes := map[string]string{}
-	for _, p := range a.firmware.Packages {
-		if p.Kind == "upgrade" {
-			fixes[p.Name] = p.To
-		}
-	}
-	for i := range au.Vulns {
-		au.Vulns[i].FixedBy = fixes[au.Vulns[i].Name]
-	}
-	a.audit = au
-	a.auditAt = time.UnixMilli(au.Checked)
+	au = withFixes(au, a.firmware)
+	a.audit, a.auditAt, a.auditVer = au, time.UnixMilli(au.Checked), ver
 	a.mu.Unlock()
+	a.saveAudit(au, ver)
 	a.hub.Send("audit", au)
 
 	seen := map[string]bool{}
@@ -167,17 +213,48 @@ func (a *App) setAudit(au Audit) {
 	a.notif.Fire("vulnerable", "vuln:"+text, title, text, false)
 }
 
+type savedAudit struct {
+	Audit   Audit  `json:"audit"`
+	Version string `json:"version"`
+}
+
+// saveAudit and loadAudit keep the last audit across restarts, so a restart
+// neither shows "not checked" nor runs another audit.
+func (a *App) saveAudit(au Audit, ver string) {
+	b, _ := json.Marshal(savedAudit{Audit: au, Version: ver})
+	a.st.SetSetting("audit", string(b))
+}
+
+func (a *App) loadAudit() {
+	var s savedAudit
+	if json.Unmarshal([]byte(a.st.Setting("audit")), &s) != nil || s.Audit.Checked == 0 {
+		return
+	}
+	if s.Audit.Vulns == nil {
+		s.Audit.Vulns = []Vuln{}
+	}
+	a.mu.Lock()
+	a.audit, a.auditAt, a.auditVer = s.Audit, time.UnixMilli(s.Audit.Checked), s.Version
+	a.mu.Unlock()
+}
+
 // runAudit asks OPNsense for a security audit and keeps the result.
 func (a *App) runAudit(ctx context.Context) error {
-	log, ran, err := a.firmwareRun(ctx, "/api/core/firmware/audit")
+	out, ran, err := a.firmwareRun(ctx, "/api/core/firmware/audit")
 	if err != nil || !ran {
 		return err
 	}
-	au, ok := ParseAudit(log)
+	au, ok := ParseAudit(out)
 	if !ok {
-		return fmt.Errorf("security audit: unexpected output")
+		return fmt.Errorf("security audit did not finish (could the firewall download the vulnerability database?)")
+	}
+	if au.Problems != len(au.Vulns) {
+		log.Printf("security audit: pkg counts %d problems, fwdash read %d", au.Problems, len(au.Vulns))
 	}
 	au.Checked = time.Now().UnixMilli()
-	a.setAudit(au)
+	a.mu.RLock()
+	ver := a.firmware.Version
+	a.mu.RUnlock()
+	a.setAudit(au, ver)
 	return nil
 }

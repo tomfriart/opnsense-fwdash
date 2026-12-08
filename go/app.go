@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"log"
+	"net"
 	"sync"
 	"time"
 )
@@ -107,6 +108,9 @@ type App struct {
 	firmware    Firmware
 	audit       Audit
 	auditAt     time.Time
+	auditVer    string        // OPNsense version the audit was made on
+	proxies     []*net.IPNet  // TRUSTED_PROXIES: may name the real sender (X-Forwarded-For)
+	fwKick      chan struct{} // runs the firmware check now
 	configs     []ConfigChange
 	muted       map[int]string
 	gwMin       map[string]*gwAcc
@@ -120,7 +124,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 	a := &App{
 		opn: opn, geo: geo, st: st, hub: hub,
 		ifnames: map[string]string{}, ifkeys: map[string]string{}, fwIPs: map[string]bool{},
-		digests: map[string]bool{}, sevCache: map[int][2]string{},
+		digests: map[string]bool{}, sevCache: map[int][2]string{}, fwKick: make(chan struct{}, 1),
 		traffic: map[string][]TrafficSample{}, trafMin: map[string][2]int64{},
 		clientMin: map[string][2]int64{}, countryBps: map[string]int64{},
 		devices: map[string]Device{}, names: map[string]string{}, rdns: map[string]string{}, rdnsTried: map[string]int64{}, custom: map[string]string{}, present: map[string]bool{}, streams: map[string]bool{},
@@ -135,6 +139,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 func (a *App) Start(ctx context.Context) {
 	a.loadCustomNames()
 	a.loadBehaviour()
+	go a.resealSnaps()
 	go a.every(ctx, "connections", time.Minute, a.pollStates)
 	if a.ag != nil {
 		go a.every(ctx, "adguard queries", 20*time.Second, a.pollAdGuard)
@@ -200,7 +205,7 @@ func (a *App) startExtras(ctx context.Context) {
 	// cheap: reads the result of the last check OPNsense made, it does not start one
 	go a.every(ctx, "firmware", 5*time.Minute, a.pollFirmware)
 	// makes OPNsense look for updates (it only does that itself when its dashboard is open)
-	go a.every(ctx, "firmware check", time.Hour, a.checkFirmware)
+	go a.firmwareLoop(ctx)
 	go a.every(ctx, "config", time.Minute, a.pollConfig)
 	go a.every(ctx, "weekly summary", 5*time.Minute, a.checkWeekly)
 }

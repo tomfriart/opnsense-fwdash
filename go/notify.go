@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type NotifySettings struct {
@@ -262,7 +263,8 @@ func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) 
 		}
 	}
 	if cfg.TgToken != "" && cfg.TgChat != "" {
-		payload, _ := json.Marshal(map[string]string{"chat_id": cfg.TgChat, "text": title + "\n" + body})
+		// Telegram refuses messages over 4096 characters
+		payload, _ := json.Marshal(map[string]string{"chat_id": cfg.TgChat, "text": clip(title+"\n"+body, 4000)})
 		req, _ := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+cfg.TgToken+"/sendMessage", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
 		if resp, err := http.DefaultClient.Do(req); err != nil {
@@ -281,12 +283,10 @@ func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) 
 		if urgent {
 			color = 0xf43f5e
 		}
-		if len(body) > 4000 {
-			body = body[:4000] + "…"
-		}
 		payload, _ := json.Marshal(map[string]any{
 			"username": "fwdash",
-			"embeds":   []map[string]any{{"title": title, "description": body, "color": color, "timestamp": time.Now().UTC().Format(time.RFC3339)}},
+			// Discord's limits: 256 characters for the title, 4096 for the text
+			"embeds": []map[string]any{{"title": clip(title, 250), "description": clip(body, 4000), "color": color, "timestamp": time.Now().UTC().Format(time.RFC3339)}},
 			// never ping @everyone or roles from alert text
 			"allowed_mentions": map[string]any{"parse": []string{}},
 		})
@@ -450,6 +450,15 @@ func validDiscord(s string) bool {
 		return false
 	}
 	return strings.HasPrefix(u.Path, "/api/webhooks/")
+}
+
+// clip shortens s to at most n characters (not bytes, so a character is
+// never cut in half), ending with "…".
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n-1]) + "…"
 }
 
 // repeatWindow is how long an identical notification is not sent again.

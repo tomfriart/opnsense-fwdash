@@ -7,6 +7,10 @@ import { openDrawer, closeBtn, confirmBox } from './ui.js';
 const CVE_ID = /^CVE-\d{4}-\d{4,}$/;
 const extLink = (url, text, cls = '') => `<a${cls ? ` class="${cls}"` : ''} href="${esc(url)}" target="_blank" rel="noopener noreferrer">${text}</a>`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// the panel is rebuilt on every update: a list the user opened or closed stays so
+const opened = {};
+const openAttr = (key, byDefault) => ((opened[key] ?? byDefault) ? ' open' : '');
+$('#opnStatus').addEventListener('toggle', (e) => { const k = e.target.dataset?.keep; if (k) opened[k] = e.target.open; }, true);
 
 // Known vulnerabilities (CVEs) in the installed packages, from OPNsense's
 // security audit, which fwdash runs every 6 hours.
@@ -27,7 +31,7 @@ function auditRows() {
       ${list.map((x) => `<div class="vadv">${/^https:\/\//.test(x.url || '') ? extLink(x.url, esc(x.title)) : esc(x.title)}${(x.cves || []).length ? `<div class="vcves">${x.cves.map((c) => (CVE_ID.test(c) ? extLink('https://www.cve.org/CVERecord?id=' + c, c, 'mono') : `<span class="mono">${esc(c)}</span>`)).join('')}</div>` : ''}</div>`).join('')}</div>`;
   }).join('');
   return `<dt class="top">Security</dt><dd><span class="tag red">${plural(v.length, 'known vulnerability', 'known vulnerabilities')}</span><div class="muted small" style="margin-top:4px">In ${plural(pkgs.length, 'package', 'packages')}. ${sub}</div></dd>
-    <dt class="top">Affected</dt><dd class="small"><details${pkgs.length <= 3 ? ' open' : ''}><summary>${plural(pkgs.length, 'package', 'packages')} · ${plural(new Set(v.flatMap((x) => x.cves || [])).size, 'CVE', 'CVEs')}</summary>${body}</details></dd>` + when;
+    <dt class="top">Affected</dt><dd class="small"><details data-keep="vulns"${openAttr('vulns', pkgs.length <= 3)}><summary>${plural(pkgs.length, 'package', 'packages')} · ${plural(new Set(v.flatMap((x) => x.cves || [])).size, 'CVE', 'CVEs')}</summary>${body}</details></dd>` + when;
 }
 
 R.opn = () => {
@@ -37,7 +41,7 @@ R.opn = () => {
       <dt>Version</dt><dd class="mono">${esc(f.version)}</dd>
       <dt>Updates</dt><dd>${upd ? `<span class="tag yel">${esc(f.message)}</span>` : `<span class="tag grn">Up to date</span>`}</dd>
       ${f.needsReboot ? '<dt>Reboot</dt><dd><span class="tag red">Reboot needed</span></dd>' : ''}
-      ${upd && (f.packages || []).length ? `<dt>Packages</dt><dd class="small"><details${f.packages.length <= 6 ? ' open' : ''}><summary>${f.packages.length} package${f.packages.length > 1 ? 's' : ''}${f.updateReboots ? ' · <b style="color:#fbbf24">reboots</b>' : ''}</summary>
+      ${upd && (f.packages || []).length ? `<dt>Packages</dt><dd class="small"><details data-keep="pkgs"${openAttr('pkgs', f.packages.length <= 6)}><summary>${f.packages.length} package${f.packages.length > 1 ? 's' : ''}${f.updateReboots ? ' · <b style="color:#fbbf24">reboots</b>' : ''}</summary>
         ${f.packages.map((p) => `<div class="mono">${esc(p.name)} <span class="muted">${p.kind === 'upgrade' || p.kind === 'downgrade' ? esc(p.from) + ' → ' + esc(p.to) : p.kind === 'remove' ? esc(p.from) + ' (removed)' : esc(p.to) + ' (' + esc(p.kind) + ')'}</span></div>`).join('')}</details></dd>` : ''}
       ${f.major ? `<dt>Major upgrade</dt><dd><span class="tag yel">${esc(f.major)} available</span></dd>` : ''}
       <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd>

@@ -17,6 +17,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -110,12 +111,78 @@ func readSnap(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(zr, 64<<20))
 }
 
+// loadSnap reads a stored copy and hides, once more, secrets kept as a
+// property/value pair: copies saved before fwdash knew about those still hold
+// them (resealSnaps cleans the files too).
+func (a *App) loadSnap(ts int64) ([]byte, error) {
+	b, err := readSnap(a.snapPath(ts))
+	if err != nil {
+		return nil, err
+	}
+	salt, err := a.snapSalt()
+	if err != nil {
+		return nil, err
+	}
+	return redactPairs(b, salt), nil
+}
+
+// resealSnaps rewrites, once, the stored copies saved before redactPairs
+// existed, so no secret stays on disk.
+func (a *App) resealSnaps() {
+	if a.st.Setting("snapsResealed") == "1" {
+		return
+	}
+	salt, err := a.snapSalt()
+	if err != nil {
+		log.Printf("config copies: %v", err)
+		return
+	}
+	files, _ := filepath.Glob(filepath.Join(a.snapDir(), "*.xml.gz"))
+	fixed := 0
+	for _, f := range files {
+		b, err := readSnap(f)
+		if err != nil {
+			continue
+		}
+		nb := redactPairs(b, salt)
+		if bytes.Equal(b, nb) {
+			continue
+		}
+		if err := writeSnapFile(f, nb); err != nil {
+			log.Printf("config copies: %s: %v", filepath.Base(f), err)
+			return // try again at the next start
+		}
+		fixed++
+	}
+	if fixed > 0 {
+		log.Printf("config copies: hid secrets in %d older copies", fixed)
+	}
+	a.st.SetSetting("snapsResealed", "1")
+}
+
+// writeSnapFile replaces a stored copy safely: a new file, then a rename.
+func writeSnapFile(path string, b []byte) error {
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if _, err := zw.Write(b); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	tmp := path + ".part"
+	if err := os.WriteFile(tmp, buf.Bytes(), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
 func (a *App) latestSnap() (int64, []byte) {
 	var ts int64
 	if a.st.db.QueryRow(`SELECT ts FROM config_snaps ORDER BY ts DESC LIMIT 1`).Scan(&ts) != nil {
 		return 0, nil
 	}
-	b, err := readSnap(a.snapPath(ts))
+	b, err := a.loadSnap(ts)
 	if err != nil {
 		return 0, nil
 	}
@@ -249,12 +316,12 @@ func (a *App) handleCompare(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 404, "unknown snapshot")
 		return
 	}
-	ob, err := readSnap(a.snapPath(from))
+	ob, err := a.loadSnap(from)
 	if err != nil {
 		jsonErr(w, 500, "cannot read snapshot")
 		return
 	}
-	nb, err := readSnap(a.snapPath(to))
+	nb, err := a.loadSnap(to)
 	if err != nil {
 		jsonErr(w, 500, "cannot read snapshot")
 		return
@@ -282,7 +349,8 @@ func redactPairs(b []byte, salt string) []byte {
 		} else {
 			name, vs, ve = m[sm[8]:sm[9]], sm[6], sm[7]
 		}
-		if !secretName.Match(name) || len(bytes.TrimSpace(m[vs:ve])) == 0 {
+		v := bytes.TrimSpace(m[vs:ve])
+		if !secretName.Match(name) || len(v) == 0 || bytes.HasPrefix(v, []byte(hidden)) { // empty, or hidden already
 			return m
 		}
 		sum := sha256.Sum256(append([]byte(salt), m[vs:ve]...))
