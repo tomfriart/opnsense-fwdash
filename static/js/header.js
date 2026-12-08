@@ -30,8 +30,18 @@ R.health = () => {
     ${(h.gateways || []).filter((g) => !g.online).map((g) => `<span class="tag red">${esc(g.name)} down</span>`).join(' ')}`;
 };
 
+// Download and upload each with its own unit: "524 Mbps" next to "953 kbps",
+// never both under one unit.
+const updown = (down, up) => {
+  const part = (arrow, color, text) => {
+    const [n, unit] = text.split(' ');
+    return `<div style="color:${color}">${arrow} ${n} <span class="u">${unit}</span></div>`;
+  };
+  return part('↓', '#38bdf8', down) + part('↑', '#fb923c', up);
+};
+
 R.kpis = () => {
-  const tile = (l, v, s, color) => `<div class="kpi"><div class="l">${l}</div><div class="v"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="s">${s}</div></div>`;
+  const tile = (l, v, s, color, cls = '') => `<div class="kpi"><div class="l">${l}</div><div class="v${cls}"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="s">${s}</div></div>`;
   const b = S.blocked || {};
   const bc = b.mode === 'allow' ? `<span style="font-size:20px">All except ${esc((b.countries || []).join(', '))}</span>` : (b.countries || []).length;
   const bs = b.mode ? `${b.mode === 'allow' ? 'allow-list' : 'block-list'} · ${num(b.hits)} packets blocked` : 'no GeoIP block rule found';
@@ -42,7 +52,7 @@ R.kpis = () => {
     html = tile('Blocks / min', num(k.blocksMin), vs, '#fb7185')
       + tile('Passes / min', num(k.passesMin), 'logged rules only')
       + tile('Threats · last hour', num(k.threats1h), `${num(k.high1h)} high · ${num(k.low1h)} low not counted${pinnedHigh() > k.high1h ? ` · ${num(pinnedHigh())} high in 24 h` : ''}`, '#fbbf24')
-      + tile('WAN in / out', `<span style="color:#38bdf8">${fmtBps(k.wanIn).split(' ')[0]}</span><span style="color:#64748b;font-weight:500"> / </span><span style="color:#fb923c">${fmtBps(k.wanOut).split(' ')[0]}</span>`, `${fmtBps(k.wanIn).split(' ')[1]} · in / out`)
+      + tile('Internet now', updown(fmtBps(k.wanIn), fmtBps(k.wanOut)), 'download · upload on WAN, last 6 s', '', ' two')
       + tile('Blocked countries', bc, bs);
   } else {
     const k = S.hist?.kpi || {};
@@ -51,7 +61,7 @@ R.kpis = () => {
     html = tile('Blocks', num(k.blocks), 'in selected range', '#fb7185')
       + tile('Passes', num(k.passes), 'logged rules only')
       + tile('Threats', num(k.threats), `${num(k.high)} high severity`, '#fbbf24')
-      + tile('WAN data in / out', `<span style="color:#38bdf8">${fmtBytes(tin)}</span>`, `out ${fmtBytes(tout)}`)
+      + tile('Internet data', updown(fmtBytes(tin), fmtBytes(tout)), 'down · up on WAN in this range', '', ' two')
       + tile('Blocked countries', bc, bs);
   }
   $('#kpis').innerHTML = html;

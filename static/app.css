@@ -41,7 +41,7 @@ label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--
 .meter i{display:block;height:6px;border-radius:3px;background:var(--in)}
 .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
 .kpi{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
-.kpi .l{color:var(--muted);font-size:12px}.kpi .v{font-size:28px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}.kpi .s{color:var(--muted);font-size:12px}
+.kpi .l{color:var(--muted);font-size:12px}.kpi .v{font-size:28px;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums}.kpi .s{color:var(--muted);font-size:12px}.kpi .v.two{font-size:20px;line-height:1.3;margin-top:2px}.kpi .v .u{font-size:13px;font-weight:500;color:var(--muted)}
 .legend{display:flex;flex-wrap:wrap;gap:14px;font-size:12px;color:var(--soft);align-items:center}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .sw{display:inline-block;width:14px;height:10px;border-radius:2px}
