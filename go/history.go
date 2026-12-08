@@ -214,14 +214,14 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) queryAlerts(ctx context.Context, where string, args ...any) []Alert {
 	out := []Alert{}
-	rows, err := a.st.db.QueryContext(ctx, `SELECT ts, sid, sig, sev, class, proto, src, sport, dst, dport, cc, action, iface FROM alerts `+where, args...)
+	rows, err := a.st.db.QueryContext(ctx, `SELECT ts, sid, sig, sev, class, proto, src, sport, dst, dport, cc, action, iface, real_src FROM alerts `+where, args...)
 	if err != nil {
 		return out
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var x Alert
-		rows.Scan(&x.TS, &x.SID, &x.Sig, &x.Sev, &x.Class, &x.Proto, &x.Src, &x.Sport, &x.Dst, &x.Dport, &x.CC, &x.Action, &x.Iface)
+		rows.Scan(&x.TS, &x.SID, &x.Sig, &x.Sev, &x.Class, &x.Proto, &x.Src, &x.Sport, &x.Dst, &x.Dport, &x.CC, &x.Action, &x.Iface, &x.Real)
 		out = append(out, x)
 	}
 	// oldest first, like the live feed

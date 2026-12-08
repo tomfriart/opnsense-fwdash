@@ -106,7 +106,8 @@ type Alert struct {
 	CC     string  `json:"cc"`
 	Action string  `json:"action"`
 	Iface  string  `json:"iface"`
-	Lat    float64 `json:"lat,omitempty"` // approximate place of the remote side (not stored)
+	Real   string  `json:"real,omitempty"` // the sender behind our own proxy, from X-Forwarded-For (see realSender)
+	Lat    float64 `json:"lat,omitempty"`  // approximate place of the remote side (not stored)
 	Lon    float64 `json:"lon,omitempty"`
 	Key    string  `json:"-"`
 }
@@ -124,6 +125,10 @@ type rawAlerts struct {
 		Alert     string `json:"alert"`
 		SID       int    `json:"alert_sid"`
 		Action    string `json:"alert_action"`
+		Direction string `json:"direction"`
+		HTTP      struct {
+			XFF string `json:"xff"`
+		} `json:"http"`
 	} `json:"rows"`
 }
 
@@ -147,11 +152,40 @@ func ParseAlerts(b []byte, ifnames map[string]string) ([]Alert, error) {
 		if n, ok := ifnames[x.Iface]; ok {
 			a.Iface = n
 		}
+		a.Real = realSender(x.Src, x.Direction, x.HTTP.XFF)
 		out = append(out, a)
 	}
 	// oldest first
 	sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
 	return out, nil
+}
+
+// realSender is the client address that a proxy of ours (a private source,
+// such as the VPS at the far end of a WireGuard tunnel) put in the
+// X-Forwarded-For header: the rightmost public entry, because the proxy
+// appends; entries further left are whatever the client wrote. From a public
+// source the header is only the sender's own claim, and on a reply
+// (to_client) the source is our server, so then the answer is "".
+func realSender(src, direction, xff string) string {
+	s := net.ParseIP(src)
+	if xff == "" || direction == "to_client" || s == nil || !isPrivate(s) {
+		return ""
+	}
+	parts := strings.Split(xff, ",")
+	for i := len(parts) - 1; i >= 0; i-- {
+		p := strings.Trim(strings.TrimSpace(parts[i]), "\"")
+		if h, _, err := net.SplitHostPort(p); err == nil {
+			p = h
+		}
+		ip := net.ParseIP(strings.Trim(p, "[]"))
+		if ip == nil {
+			return "" // not an address: don't guess past it
+		}
+		if !isPrivate(ip) {
+			return ip.String()
+		}
+	}
+	return ""
 }
 
 // SevFromRule maps an ET signature_severity to our three levels.

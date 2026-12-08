@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS fw(ts INTEGER, action TEXT, iface TEXT, dir TEXT, pro
 CREATE INDEX IF NOT EXISTS fw_ts ON fw(ts);
 CREATE INDEX IF NOT EXISTS fw_src ON fw(src, ts);
 CREATE INDEX IF NOT EXISTS fw_dst ON fw(dst, ts);
-CREATE TABLE IF NOT EXISTS alerts(ts INTEGER, k TEXT UNIQUE, sid INTEGER, sig TEXT, sev TEXT, class TEXT, proto TEXT, src TEXT, sport INTEGER, dst TEXT, dport INTEGER, cc TEXT, action TEXT, iface TEXT);
+CREATE TABLE IF NOT EXISTS alerts(ts INTEGER, k TEXT UNIQUE, sid INTEGER, sig TEXT, sev TEXT, class TEXT, proto TEXT, src TEXT, sport INTEGER, dst TEXT, dport INTEGER, cc TEXT, action TEXT, iface TEXT, real_src TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS alerts_ts ON alerts(ts);
 CREATE INDEX IF NOT EXISTS alerts_src ON alerts(src, ts);
 CREATE TABLE IF NOT EXISTS traffic(ts INTEGER, iface TEXT, bin INTEGER, bout INTEGER);
@@ -54,6 +54,9 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	}
 	db.SetMaxOpenConns(4)
 	if _, err := db.Exec(schema); err != nil {
+		return nil, err
+	}
+	if err := addColumn(db, "alerts", "real_src", "TEXT NOT NULL DEFAULT ''"); err != nil { // databases from before Dec 2026
 		return nil, err
 	}
 	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema); err != nil {
@@ -147,9 +150,31 @@ func (s *Store) SetNotifKeep(days int) {
 	}
 }
 
+// addColumn adds a column that a database made by an older version lacks.
+func addColumn(db *sql.DB, table, col, def string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	have := false
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil && n == col {
+			have = true
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil || have {
+		return err
+	}
+	_, err = db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + col + ` ` + def)
+	return err
+}
+
 func (s *Store) AddAlert(a Alert) bool {
-	r, err := s.db.Exec(`INSERT OR IGNORE INTO alerts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		a.TS, a.Key, a.SID, a.Sig, a.Sev, a.Class, a.Proto, a.Src, a.Sport, a.Dst, a.Dport, a.CC, a.Action, a.Iface)
+	r, err := s.db.Exec(`INSERT OR IGNORE INTO alerts(ts, k, sid, sig, sev, class, proto, src, sport, dst, dport, cc, action, iface, real_src) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		a.TS, a.Key, a.SID, a.Sig, a.Sev, a.Class, a.Proto, a.Src, a.Sport, a.Dst, a.Dport, a.CC, a.Action, a.Iface, a.Real)
 	if err != nil {
 		log.Printf("store alert: %v", err)
 		return false

@@ -2,7 +2,8 @@ package main
 
 // The text of the "high-severity threat" notification: what Suricata saw,
 // whether it was stopped, where it came from (a tunnel, a LAN device or a
-// country and network owner), which device and service it targeted, and what
+// country and network owner; behind our own proxy the real sender from
+// X-Forwarded-For), which device and service it targeted, and what
 // else the same source did in the last hour.
 
 import (
@@ -29,7 +30,6 @@ func (a *App) whereFrom(ip string) (text string, tunnel bool) {
 	a.mu.RLock()
 	name := a.nameOf(ip)
 	fw := a.fwIPs[ip]
-	nets := a.ifnets
 	a.mu.RUnlock()
 	if fw {
 		return ip + " (this firewall)", false
@@ -52,18 +52,33 @@ func (a *App) whereFrom(ip string) (text string, tunnel bool) {
 	if name != "" {
 		s = name + " (" + ip + ")"
 	}
-	for _, n := range nets {
-		if n.net.Contains(p) {
-			if strings.HasPrefix(n.device, "wg") {
-				return s + " via " + n.name + " (" + n.device + ")", true
-			}
-			if strings.HasPrefix(n.device, "ovpn") || strings.HasPrefix(n.device, "tun") {
-				return s + " via " + n.name + " (VPN)", true
-			}
-			return s + " on " + n.name, false
+	if label, tunnel, ok := a.localNet(p); ok {
+		if tunnel {
+			return s + " via " + label, true
 		}
+		return s + " on " + label, false
 	}
 	return s + " (local network)", false
+}
+
+// localNet names the network of a private address: "VPSTunnel (wg3)" with
+// tunnel=true for a WireGuard or VPN tunnel, "LAN" for a local network.
+func (a *App) localNet(p net.IP) (label string, tunnel, ok bool) {
+	a.mu.RLock()
+	nets := a.ifnets
+	a.mu.RUnlock()
+	for _, n := range nets {
+		if n.net.Contains(p) {
+			switch {
+			case strings.HasPrefix(n.device, "wg"):
+				return n.name + " (" + n.device + ")", true, true
+			case strings.HasPrefix(n.device, "ovpn"), strings.HasPrefix(n.device, "tun"):
+				return n.name + " (VPN)", true, true
+			}
+			return n.name, false, true
+		}
+	}
+	return "", false, false
 }
 
 var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
@@ -84,14 +99,25 @@ func (a *App) describeThreat(al Alert) (title, body string) {
 
 	lines := []string{al.Sig}
 	from, tunnel := a.whereFrom(al.Src)
-	if tunnel {
+	col, who, what := "src", al.Src, "source"
+	switch {
+	case al.Real != "":
+		// the sender as our proxy reported it, then the way it came in
+		sender, _ := a.whereFrom(al.Real)
+		if label, tun, _ := a.localNet(net.ParseIP(al.Src)); tun {
+			from = sender + " via " + label
+		} else {
+			from = sender + ", forwarded by " + from
+		}
+		col, who, what = "real_src", al.Real, "sender"
+	case tunnel:
 		from += ", real sender hidden"
 	}
 	lines = append(lines, "From "+from)
 	var n int64
-	a.st.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE src=? AND ts>=?`, al.Src, time.Now().Add(-time.Hour).UnixMilli()).Scan(&n)
+	a.st.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE `+col+`=? AND ts>=?`, who, time.Now().Add(-time.Hour).UnixMilli()).Scan(&n)
 	if n > 1 {
-		lines = append(lines, fmt.Sprintf("%d alerts from this source in the last hour", n))
+		lines = append(lines, fmt.Sprintf("%d alerts from this %s in the last hour", n, what))
 	}
 	if c := cveRe.FindString(al.Sig); c != "" {
 		lines = append(lines, "https://www.cve.org/CVERecord?id="+c)
