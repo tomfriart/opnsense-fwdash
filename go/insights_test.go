@@ -129,17 +129,17 @@ func TestAdGuardDomains(t *testing.T) {
 	}))
 	defer srv.Close()
 	a, st := newTestApp(t)
-	a.ag = NewOPN(srv.URL, "admin", "pw", false)
+	a.ags = adguardServers(envOf(map[string]string{"ADGUARD_URL": srv.URL, "ADGUARD_USER": "admin", "ADGUARD_PASSWORD": "pw"}), false)
 	st.SetSetting("adguardCursor", ts(time.Hour)) // the 2-hour-old entry was counted before
 	// the device has history from an earlier day
 	st.db.Exec(`INSERT INTO dns_seen VALUES(?,?,?,?)`, "192.168.1.50", "known.example", now.AddDate(0, 0, -3).UnixMilli(), now.UnixMilli())
-	if err := a.pollAdGuard(context.Background()); err != nil {
+	if err := a.pollAdGuard(context.Background(), a.ags[0]); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.HasPrefix(auth, "Basic ") {
 		t.Fatalf("no basic auth sent: %q", auth)
 	}
-	a.pollAdGuard(context.Background()) // nothing new: must not count twice
+	a.pollAdGuard(context.Background(), a.ags[0]) // nothing new: must not count twice
 	d := a.topDomains(context.Background(), "192.168.1.50")
 	top := d["top"].([]DomainCount)
 	if len(top) != 2 || top[0].Domain != "api.example.com" || top[0].N != 2 || top[1].Blocked != 1 {

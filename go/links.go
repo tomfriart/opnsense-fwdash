@@ -22,7 +22,8 @@ type linkState struct {
 }
 
 // Pollers whose result says whether a connection works.
-var linkPollers = map[string]string{"health": "OPNsense", "adguard queries": "AdGuard"}
+// (Each AdGuard Home server is its own link: everyLink in app.go.)
+var linkPollers = map[string]string{"health": "OPNsense"}
 
 const linkStream = "the OPNsense firewall log"
 
@@ -153,11 +154,13 @@ func (a *App) watchLinks(ctx context.Context) {
 // onFirewall: a link that fails whenever the firewall itself is down: its log
 // stream, and AdGuard Home when it runs on the same host.
 func (a *App) onFirewall(name string) bool {
-	switch name {
-	case linkStream:
+	if name == linkStream {
 		return true
-	case "AdGuard":
-		return a.ag != nil && a.opn != nil && a.ag.Host() == a.opn.Host()
+	}
+	for _, s := range a.ags {
+		if s.link == name {
+			return a.opn != nil && s.c.Host() == a.opn.Host()
+		}
 	}
 	return false
 }

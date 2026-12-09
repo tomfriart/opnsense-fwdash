@@ -1,8 +1,10 @@
 package main
 
-// DNS names per device from AdGuard Home's query log. AdGuard Home runs on
-// the OPNsense box (plugin), with its own login, so it is optional:
-// ADGUARD_URL, ADGUARD_USER and ADGUARD_PASSWORD switch it on. It feeds the
+// DNS names per device from AdGuard Home's query log. AdGuard Home has its
+// own login, so it is optional: ADGUARD_URL, ADGUARD_USER and ADGUARD_PASSWORD
+// switch it on, and ADGUARD2_… and ADGUARD3_… add up to two more servers (a
+// second one for when the first is down, one per network…), each read on its
+// own. It feeds the
 // device's top domains and "new today" list, and the domain names used by
 // notifications and the flow chart (from the answers' addresses).
 
@@ -11,6 +13,7 @@ import (
 	"encoding/json"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,11 +49,41 @@ func ParseAdGuardLog(b []byte) ([]agEntry, error) {
 
 func (e agEntry) blocked() bool { return strings.HasPrefix(e.Reason, "Filtered") }
 
-func (a *App) pollAdGuard(ctx context.Context) error {
-	if a.ag == nil {
-		return nil
+// agServer is one AdGuard Home whose query log fwdash reads.
+type agServer struct {
+	link   string // its name in the connection watch
+	cursor string // the setting that keeps the time of the newest query read
+	c      *OPN
+}
+
+// adguardServers reads the AdGuard Home servers to use, each optional:
+// ADGUARD_URL, ADGUARD2_URL and ADGUARD3_URL, each with its own _USER and
+// _PASSWORD. With more than one, each is named by its address.
+func adguardServers(getenv func(string) string, insecure bool) []*agServer {
+	var out []*agServer
+	for i, p := range []string{"ADGUARD", "ADGUARD2", "ADGUARD3"} {
+		u := firewallURL(getenv(p + "_URL"))
+		if u == "" {
+			continue
+		}
+		s := &agServer{link: "AdGuard", cursor: "adguardCursor", c: NewOPN(u, getenv(p+"_USER"), getenv(p+"_PASSWORD"), insecure)}
+		if i > 0 { // the first keeps the name it had when there was only one
+			s.cursor += strconv.Itoa(i + 1)
+		}
+		out = append(out, s)
 	}
-	cursor, _ := time.Parse(time.RFC3339Nano, a.st.Setting("adguardCursor"))
+	if len(out) > 1 {
+		for _, s := range out {
+			if u, err := url.Parse(s.c.base); err == nil {
+				s.link = "AdGuard " + u.Host
+			}
+		}
+	}
+	return out
+}
+
+func (a *App) pollAdGuard(ctx context.Context, s *agServer) error {
+	cursor, _ := time.Parse(time.RFC3339Nano, a.st.Setting(s.cursor))
 	if cursor.IsZero() {
 		cursor = time.Now().Add(-time.Minute)
 	}
@@ -62,7 +95,7 @@ func (a *App) pollAdGuard(ctx context.Context) error {
 			path += "&older_than=" + url.QueryEscape(older)
 		}
 		var raw json.RawMessage
-		if err := a.ag.Get(ctx, path, &raw); err != nil {
+		if err := s.c.Get(ctx, path, &raw); err != nil {
 			return err
 		}
 		list, err := ParseAdGuardLog(raw)
@@ -85,9 +118,28 @@ func (a *App) pollAdGuard(ctx context.Context) error {
 	if len(fresh) == 0 {
 		return nil
 	}
-	a.noteQueries(fresh)
-	a.st.SetSetting("adguardCursor", fresh[0].Time.Format(time.RFC3339Nano))
+	a.noteQueries(a.notForwarded(s, fresh))
+	a.st.SetSetting(s.cursor, fresh[0].Time.Format(time.RFC3339Nano))
 	return nil
+}
+
+// notForwarded leaves out the queries another of your AdGuard servers passed
+// on to this one (as its upstream): that server logged them for the device
+// that asked, so here they would count the server as a device.
+func (a *App) notForwarded(s *agServer, list []agEntry) []agEntry {
+	other := map[string]bool{}
+	for _, o := range a.ags {
+		if o != s {
+			other[o.c.Host()] = true
+		}
+	}
+	out := list[:0:0]
+	for _, e := range list {
+		if !other[e.Client] {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // noteQueries counts queries per device and domain, and learns which
@@ -162,7 +214,7 @@ type DomainCount struct {
 // asked for the first time today (once there is at least a day of history).
 func (a *App) topDomains(ctx context.Context, ip string) map[string]any {
 	out := map[string]any{"source": "", "top": []DomainCount{}, "newToday": []DomainCount{}}
-	if a.ag == nil {
+	if len(a.ags) == 0 {
 		return out
 	}
 	out["source"] = "AdGuard Home"

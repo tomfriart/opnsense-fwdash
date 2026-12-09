@@ -96,8 +96,8 @@ type App struct {
 	minuteTS    int64
 	hosts       *hostCache
 	domains     *domainMap
-	beh         *behaviour // connection habits per device (behaviour.go)
-	ag          *OPN       // AdGuard Home on the firewall, optional (adguard.go)
+	beh         *behaviour  // connection habits per device (behaviour.go)
+	ags         []*agServer // AdGuard Home servers, optional, up to three (adguard.go)
 	crowdsec    CrowdSec
 	zen         Zenarmor
 	watch       watchState
@@ -141,8 +141,8 @@ func (a *App) Start(ctx context.Context) {
 	a.loadBehaviour()
 	go a.resealSnaps()
 	go a.every(ctx, "connections", time.Minute, a.pollStates)
-	if a.ag != nil {
-		go a.every(ctx, "adguard queries", 20*time.Second, a.pollAdGuard)
+	for _, s := range a.ags {
+		go a.everyLink(ctx, "queries from "+s.link, s.link, 20*time.Second, func(c context.Context) error { return a.pollAdGuard(c, s) })
 	}
 	go a.every(ctx, "dns history purge", time.Hour, func(context.Context) error { a.purgeDNS(); return nil })
 	// refill the live view from history so a restart does not start empty
@@ -168,12 +168,18 @@ func (a *App) Start(ctx context.Context) {
 }
 
 func (a *App) every(ctx context.Context, name string, d time.Duration, fn func(context.Context) error) {
+	a.everyLink(ctx, name, linkPollers[name], d, fn)
+}
+
+// everyLink is every for a poller whose result says whether the connection
+// named link works (see links.go).
+func (a *App) everyLink(ctx context.Context, name, link string, d time.Duration, fn func(context.Context) error) {
 	for {
 		err := fn(ctx)
 		if err != nil && ctx.Err() == nil {
 			log.Printf("%s: %v", name, err)
 		}
-		if link, ok := linkPollers[name]; ok && ctx.Err() == nil {
+		if link != "" && ctx.Err() == nil {
 			a.linkResult(link, err)
 		}
 		select {

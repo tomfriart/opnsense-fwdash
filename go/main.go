@@ -62,9 +62,7 @@ func main() {
 		log.Fatalf("TRUSTED_PROXIES: %v", err)
 	}
 	app.proxies = proxies
-	if u := os.Getenv("ADGUARD_URL"); u != "" {
-		app.ag = NewOPN(firewallURL(u), os.Getenv("ADGUARD_USER"), os.Getenv("ADGUARD_PASSWORD"), env("OPNSENSE_INSECURE_TLS", "false") == "true")
-	}
+	app.ags = adguardServers(os.Getenv, env("OPNSENSE_INSECURE_TLS", "false") == "true")
 
 	storeDone := make(chan struct{})
 	go func() { st.Run(ctx); close(storeDone) }()

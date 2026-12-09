@@ -35,10 +35,17 @@ services:
       # your own reverse proxies (addresses or networks) whose X-Forwarded-For names the real sender;
       # empty: anything on a WireGuard or OpenVPN tunnel
       # TRUSTED_PROXIES: "192.168.1.10"
-      # optional: AdGuard Home on the firewall, for the domains each device looks up
+      # optional: AdGuard Home, for the domains each device looks up
       # ADGUARD_URL: "http://192.168.1.1:3000"
       # ADGUARD_USER: ""
       # ADGUARD_PASSWORD: ""
+      # optional: up to two more AdGuard Home servers (devices that use a second DNS server)
+      # ADGUARD2_URL: "http://192.168.1.2"
+      # ADGUARD2_USER: ""
+      # ADGUARD2_PASSWORD: ""
+      # ADGUARD3_URL: ""
+      # ADGUARD3_USER: ""
+      # ADGUARD3_PASSWORD: ""
     volumes:
       - ./data:/data           # database, GeoIP files and backups
       # when building yourself: serve the page from this folder, so edits need no rebuild

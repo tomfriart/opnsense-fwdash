@@ -216,7 +216,7 @@ func TestNoStreamAlarmAfterFirewallReturns(t *testing.T) {
 func TestAdGuardOnFirewallIsOneOutage(t *testing.T) {
 	a, st := newTestApp(t)
 	a.opn = NewOPN("https://192.168.1.1:442", "k", "s", false)
-	a.ag = NewOPN("https://192.168.1.1:3000", "u", "p", false)
+	a.ags = adguardServers(envOf(map[string]string{"ADGUARD_URL": "https://192.168.1.1:3000"}), false)
 	boom := fmt.Errorf("no route to host")
 	a.linkResult("OPNsense", boom)
 	a.linkResult("AdGuard", boom)
@@ -227,7 +227,7 @@ func TestAdGuardOnFirewallIsOneOutage(t *testing.T) {
 	// AdGuard elsewhere is its own link
 	b, st2 := newTestApp(t)
 	b.opn = NewOPN("https://192.168.1.1:442", "k", "s", false)
-	b.ag = NewOPN("http://192.168.1.5:3000", "u", "p", false)
+	b.ags = adguardServers(envOf(map[string]string{"ADGUARD_URL": "http://192.168.1.5:3000"}), false)
 	b.linkResult("OPNsense", boom)
 	b.linkResult("AdGuard", boom)
 	b.checkLinks(time.Now().Add(6 * time.Minute))

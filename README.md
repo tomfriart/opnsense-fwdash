@@ -41,12 +41,12 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   changes (up to 400 days, secrets not stored) and compares any two versions by section, item and
   field; an urgent alert when IDS settings, firewall rules, port forwards, aliases, users, admin
   access or WireGuard change
-- **Connection watch**: an alert when fwdash cannot reach OPNsense or AdGuard for 5 minutes, and
+- **Connection watch**: an alert when fwdash cannot reach OPNsense or one of your AdGuard Home servers for 5 minutes, and
   after a restart if fwdash itself was down; a Docker healthcheck
 - **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
 - **Zenarmor**: engine health, threats detected / blocked, threat categories, top apps and hosts;
   alerts for malware or phishing detections and when Zenarmor stops or goes into bypass
-- **DNS per device** (from AdGuard Home or the Unbound query log): the domains each device looks up,
+- **DNS per device** (from up to three AdGuard Home servers, or the Unbound query log): the domains each device looks up,
   devices that skip your DNS (their own DNS server or encrypted DNS), and devices that suddenly
   use a network or service they never used before
 - **Monthly data use** per device with optional limits
@@ -133,8 +133,9 @@ Open `http://<docker-host>:8084`.
 | `OPNSENSE_KEY` / `OPNSENSE_SECRET` | (required) | API key and secret |
 | `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate |
 | `RETENTION_DAYS` | `7` | full detail kept for log, alerts and traffic. Hourly totals (30 d and 1 y views) are kept 400 days, monthly totals 13 months |
-| `ADGUARD_URL` | (empty) | AdGuard Home on the firewall, e.g. `http://192.168.1.1:3000`: per-device domains and "new today" |
+| `ADGUARD_URL` | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`: per-device domains and "new today" |
 | `ADGUARD_USER` / `ADGUARD_PASSWORD` | (empty) | the AdGuard Home login |
+| `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD`, for devices that use a second DNS server. Each is optional and read on its own; a query one server passes on to another is counted once, for the device that asked |
 | `TZ` | UTC | time zone for quiet hours and reports |
 | `HTTP_PORT` | `8080` | port inside the container |
 | `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
