@@ -126,10 +126,15 @@ func (a *App) loadSnap(ts int64) ([]byte, error) {
 	return redactPairs(b, salt), nil
 }
 
-// resealSnaps rewrites, once, the stored copies saved before redactPairs
-// existed, so no secret stays on disk.
+// sealRule names the rule redactPairs follows; when it hides more, the number
+// goes up and resealSnaps cleans the stored copies once more.
+// 1: secret names only, 2: everything not known to be harmless.
+const sealRule = "2"
+
+// resealSnaps rewrites, once per sealRule, the stored copies saved under an
+// older rule, so no secret stays on disk.
 func (a *App) resealSnaps() {
-	if a.st.Setting("snapsResealed") == "1" {
+	if a.st.Setting("snapsResealed") == sealRule {
 		return
 	}
 	salt, err := a.snapSalt()
@@ -157,7 +162,7 @@ func (a *App) resealSnaps() {
 	if fixed > 0 {
 		log.Printf("config copies: hid secrets in %d older copies", fixed)
 	}
-	a.st.SetSetting("snapsResealed", "1")
+	a.st.SetSetting("snapsResealed", sealRule)
 }
 
 // writeSnapFile replaces a stored copy safely: a new file, then a rename.
@@ -338,8 +343,8 @@ func (a *App) handleCompare(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"from": from, "to": to, "total": total, "changes": changes})
 }
 
-// redactPairs hides the <value> of a property/value pair that names a secret,
-// with a fingerprint like redactConfig's.
+// redactPairs hides the <value> of a property/value pair, unless its name is
+// known to be harmless (safeName), with a fingerprint like redactConfig's.
 func redactPairs(b []byte, salt string) []byte {
 	return pairRe.ReplaceAllFunc(b, func(m []byte) []byte {
 		sm := pairRe.FindSubmatchIndex(m)
@@ -350,7 +355,7 @@ func redactPairs(b []byte, salt string) []byte {
 			name, vs, ve = m[sm[8]:sm[9]], sm[6], sm[7]
 		}
 		v := bytes.TrimSpace(m[vs:ve])
-		if !secretName.Match(name) || len(v) == 0 || bytes.HasPrefix(v, []byte(hidden)) { // empty, or hidden already
+		if safeName.Match(bytes.TrimSpace(name)) || len(v) == 0 || bytes.HasPrefix(v, []byte(hidden)) { // harmless, empty, or hidden already
 			return m
 		}
 		sum := sha256.Sum256(append([]byte(salt), m[vs:ve]...))

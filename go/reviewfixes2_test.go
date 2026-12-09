@@ -18,7 +18,7 @@ import (
 
 const pairXML = `<opnsense><OPNsense><IDS><fileTags>
   <tag uuid="1"><property>abuse_ch.token</property><value>s3cr3tTok3n</value></tag>
-  <tag uuid="2"><property>mirror.url</property><value>https://rules.example.com</value></tag>
+  <tag uuid="2"><property>update.interval</property><value>3600</value></tag>
 </fileTags></IDS></OPNsense><system><user><password>$2y$10$abcdefghij</password></user></system></opnsense>`
 
 func TestRedactPairsTwiceKeepsFingerprints(t *testing.T) {
@@ -43,11 +43,11 @@ func TestRedactDiffMultiLineValue(t *testing.T) {
 		"+      <value><![CDATA[-----BEGIN PRIVATE KEY-----",
 		"+MIIEvQIBADANBgkqhkiG9w0BAQEFAASC",
 		"+-----END PRIVATE KEY-----]]></value>",
-		"       <property>mirror.url</property>",
-		"       <value>https://rules.example.com</value>",
+		"       <property>update.interval</property>",
+		"       <value>3600</value>",
 	})
 	all := strings.Join(lines, "\n")
-	if strings.Contains(all, "MIIE") || strings.Contains(all, "BEGIN") || !strings.Contains(all, "https://rules.example.com") {
+	if strings.Contains(all, "MIIE") || strings.Contains(all, "BEGIN") || !strings.Contains(all, "<value>3600</value>") {
 		t.Fatalf("diff:\n%s", all)
 	}
 	if !strings.Contains(lines[3], "</value>") {
@@ -78,7 +78,7 @@ func TestOlderCopiesAreHiddenAgain(t *testing.T) {
 	// and the file itself is cleaned, once
 	a.resealSnaps()
 	disk, _ := readSnap(a.snapPath(ts))
-	if bytes.Contains(disk, []byte("s3cr3tTok3n")) || st.Setting("snapsResealed") != "1" {
+	if bytes.Contains(disk, []byte("s3cr3tTok3n")) || st.Setting("snapsResealed") != sealRule {
 		t.Fatalf("on disk:\n%s", disk)
 	}
 	if files, _ := filepath.Glob(filepath.Join(a.snapDir(), "*.part")); len(files) != 0 {

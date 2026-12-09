@@ -10,7 +10,7 @@ import (
 
 const tagsXML = `<opnsense><OPNsense><IDS><fileTags>
   <tag uuid="1"><property>abuse_ch.token</property><value>VALUE</value></tag>
-  <tag uuid="2"><property>mirror.url</property><value>https://rules.example.com</value></tag>
+  <tag uuid="2"><property>update.interval</property><value>3600</value></tag>
   <tag uuid="3"><value><![CDATA[CDVALUE]]></value><name>api_key</name></tag>
   <tag uuid="4"><property>other.token</property><value/></tag>
 </fileTags></IDS></OPNsense></opnsense>`
@@ -25,7 +25,7 @@ func TestRedactPropertyValuePairs(t *testing.T) {
 			t.Fatalf("secret %q kept:\n%s", leak, a)
 		}
 	}
-	if !strings.Contains(a, "https://rules.example.com") || !strings.Contains(a, "<value/>") {
+	if !strings.Contains(a, "<value>3600</value>") || !strings.Contains(a, "<value/>") {
 		t.Fatalf("a value that is no secret was hidden:\n%s", a)
 	}
 	if a == b {
@@ -50,9 +50,9 @@ func TestRedactDiffPropertyValue(t *testing.T) {
 		"+      <property>abuse_ch.token</property>",
 		"+      <value>s3cr3tTok3n</value>",
 		"+    </tag>",
-		"       <property>mirror.url</property>",
-		"-      <value>https://old.example.com</value>",
-		"+      <value>https://rules.example.com</value>",
+		"       <property>update.interval</property>",
+		"-      <value>3600</value>",
+		"+      <value>7200</value>",
 		"     </tag>",
 		"     <tag uuid=\"3\">",
 		"-      <value>0ldTok3n</value>",
@@ -66,7 +66,7 @@ func TestRedactDiffPropertyValue(t *testing.T) {
 	if strings.Contains(all, "Tok3n") {
 		t.Fatalf("secret in the diff:\n%s", all)
 	}
-	if !strings.Contains(all, "https://rules.example.com") || !strings.Contains(all, "<value>"+hidden+"</value>") {
+	if !strings.Contains(all, "<value>7200</value>") || !strings.Contains(all, "<value>"+hidden+"</value>") {
 		t.Fatalf("diff:\n%s", all)
 	}
 }

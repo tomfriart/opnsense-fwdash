@@ -172,7 +172,9 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
   kept), and once more before an update changes its tables. To go back: stop fwdash, copy a backup
   over `fwdash.db`, delete `fwdash.db-wal` and `fwdash.db-shm`, start it again.
 - The configuration copies are in `configs/` in the data folder. Passwords, keys and certificates
-  are replaced by a short fingerprint before saving, so a change to them is still noticed. The API
+  are replaced by a short fingerprint before saving, so a change to them is still noticed. Settings
+  stored as a name/value pair (like the abuse.ch key) are hidden the same way unless the name is
+  known to be harmless (an interval, a port, a mode…). The API
   user needs the **Diagnostics: Configuration History** privilege to download the configuration.
 
 ## Development

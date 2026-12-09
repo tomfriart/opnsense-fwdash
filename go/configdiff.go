@@ -68,16 +68,19 @@ const hidden = "••••••"
 // says what it is: Intrusion Detection keeps the abuse.ch key as
 // <property>abuse_ch.token</property><value>…</value>.
 var (
-	secretName = regexp.MustCompile(`(?i)pass|pw|secret|psk|shared|prv|priv|key|token|auth|cookie|salt|seed|otp|hash|community|tls|cert|crt`)
-	propTag    = regexp.MustCompile(`<(?:property|name)>([^<]*)</(?:property|name)>`)
-	valueTag   = regexp.MustCompile(`(<value>)(<!\[CDATA\[.*?\]\]>|[^<]*)(</value>)`)
-	pairRe     = regexp.MustCompile(`(?s)<(?:property|name)>([^<]*)</(?:property|name)>\s*<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>|<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>\s*<(?:property|name)>([^<]*)</(?:property|name)>`)
+	// the value of a <property>/<name> + <value> pair is hidden unless its name
+	// ends in one of these harmless words: a list of secret names always misses some
+	safeName = regexp.MustCompile(`(?i)(?:^|[._-])(?:enabled?|disabled|interval|port|timeout|mode|type|level|limit|count|size|version|descr|description|comment|label|proto|protocol)$`)
+	propTag  = regexp.MustCompile(`<(?:property|name)>([^<]*)</(?:property|name)>`)
+	valueTag = regexp.MustCompile(`(<value>)(<!\[CDATA\[.*?\]\]>|[^<]*)(</value>)`)
+	pairRe   = regexp.MustCompile(`(?s)<(?:property|name)>([^<]*)</(?:property|name)>\s*<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>|<value>(<!\[CDATA\[.*?\]\]>|[^<]*)</value>\s*<(?:property|name)>([^<]*)</(?:property|name)>`)
 )
 
-// secretPair tells whether text holds a <property> or <name> that names a secret.
-func secretPair(s string) bool {
+// hiddenPair tells whether text holds a <property> or <name> whose value must
+// be hidden: any name not known to be harmless.
+func hiddenPair(s string) bool {
 	for _, m := range propTag.FindAllStringSubmatch(s, -1) {
-		if secretName.MatchString(m[1]) {
+		if !safeName.MatchString(strings.TrimSpace(m[1])) {
 			return true
 		}
 	}
@@ -105,13 +108,13 @@ func redactDiff(lines []string) []string {
 	// a value belongs to the <property>/<name> above it; when there is none
 	// directly above, to one below (<value>…</value><name>…</name>)
 	secretValue := func(i int, line string) bool {
-		if secretPair(line) {
+		if hiddenPair(line) {
 			return true
 		}
 		if up := near(i, -1); propTag.MatchString(up) {
-			return secretPair(up)
+			return hiddenPair(up)
 		}
-		return secretPair(near(i, 1))
+		return hiddenPair(near(i, 1))
 	}
 	open := "" // a secret tag whose value continues on the next lines
 	for i, l := range lines {
@@ -119,10 +122,10 @@ func redactDiff(lines []string) []string {
 		if l != "" && (l[0] == '+' || l[0] == '-' || l[0] == ' ') {
 			prefix, body = l[:1], l[1:]
 		}
-		// a <value> that runs over several lines, after a <property>/<name>
-		// naming a secret (a key in CDATA, a PEM block)
+		// a <value> that runs over several lines (a key in CDATA, a PEM block),
+		// after a <property>/<name> whose value is hidden
 		if open == "" {
-			if k := strings.Index(body, "<value>"); k >= 0 && !strings.Contains(body[k:], "</value>") && (secretPair(body[:k]) || secretPair(near(i, -1))) {
+			if k := strings.Index(body, "<value>"); k >= 0 && !strings.Contains(body[k:], "</value>") && (hiddenPair(body[:k]) || hiddenPair(near(i, -1))) {
 				res := body[:k+len("<value>")]
 				if strings.TrimSpace(body[k+len("<value>"):]) != "" {
 					res += hidden
