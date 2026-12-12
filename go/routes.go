@@ -81,4 +81,7 @@ func (a *App) moreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/pause", a.handlePause)
 	mux.HandleFunc("/api/crowdsec/unban", a.handleUnban)
 	mux.HandleFunc("/api/geoip", a.handleGeoEdit)
+	mux.HandleFunc("/api/panels", a.handlePanels)
+	mux.HandleFunc("/api/panel", a.handlePanel)
+	mux.HandleFunc("/api/report", a.handleReport)
 }

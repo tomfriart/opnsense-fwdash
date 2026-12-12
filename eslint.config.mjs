@@ -2,7 +2,7 @@
 // misspelt name, which a module otherwise only reports when that code runs:
 //   docker run --rm -v "$PWD":/w -w /w node:alpine npx -y eslint@9 static/js
 const browser = ['CSS', 'Event', 'EventSource', 'FormData', 'MouseEvent', 'URL', 'URLSearchParams', 'clearInterval', 'clearTimeout',
-  'console', 'document', 'fetch', 'localStorage', 'location', 'navigator', 'performance', 'requestAnimationFrame', 'setInterval', 'setTimeout', 'window'];
+  'console', 'document', 'Event', 'EventTarget', 'fetch', 'history', 'localStorage', 'location', 'navigator', 'performance', 'requestAnimationFrame', 'setInterval', 'setTimeout', 'window'];
 
 export default [{
   files: ['static/js/**/*.js'],

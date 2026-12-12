@@ -2,7 +2,7 @@
 // Start-up, the time range, and the live stream. The other modules render
 // their part of the page through R (state.js) and register their own clicks.
 import { $, esc, ago, api } from './util.js';
-import { S, MAP, R, mark, live, rangeLabel } from './state.js';
+import { S, MAP, R, LIVE, mark, live, rangeLabel } from './state.js';
 import { loadMap } from './map.js';
 import { loadGW } from './traffic.js';
 import { loadPinned, loadThreats, startThreats } from './threats.js';
@@ -15,6 +15,8 @@ import './security.js';
 import './opnsense.js';
 import './notify.js';
 import './log.js';
+import './maxview.js';
+import './reports.js';
 
 // --------------- range / pause ---------------
 async function loadHistory(quiet) {
@@ -65,7 +67,7 @@ function connect() {
   const es = new EventSource('/api/live');
   es.onopen = () => { S.sse = true; mark('conn'); };
   es.onerror = () => { S.sse = false; mark('conn'); };
-  const on = (ev, fn) => es.addEventListener(ev, (m) => { S.lastData = Date.now(); fn(JSON.parse(m.data)); });
+  const on = (ev, fn) => es.addEventListener(ev, (m) => { S.lastData = Date.now(); fn(JSON.parse(m.data)); LIVE.dispatchEvent(new Event(ev)); });
   on('fw', (rows) => {
     for (const e of rows) {
       S.fw.push(e);

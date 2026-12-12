@@ -36,6 +36,8 @@ export function mark(...parts) {
   }
 }
 export const R = {};
+// every event of the live stream, by name (the full view listens to it)
+export const LIVE = new EventTarget();
 
 // --------------- data helpers ---------------
 export const live = () => S.range === 'live';

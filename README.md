@@ -56,8 +56,15 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   WAN down or packet loss, block spikes, WireGuard peers offline, CrowdSec bans, Zenarmor,
   configuration changes, OPNsense updates, new known vulnerabilities, logins, certificates about to
   expire, services that stop, DHCP pools almost full, monthly data limits and watched devices
-- History (1 h, 24 h, 7 d, 30 d, 1 y), CSV export, customisable layout, installable as a web app
-  on phones
+- **Full view of every panel** (the ⤢ button): the panel full screen with more detail, longer
+  lists you can sort and page through, filters, and its own time range: Live, 1 h to 1 year, this or
+  last month, or any from/to you pick; the range you pick is kept for the next panel you open. Drag
+  across a chart (or click a bar) to zoom in. In Live it updates as new data comes in (about every
+  second), and can be paused. The map shows blocks (red dots) and threats (warning signs coloured
+  by level, with a level filter), each can be switched off; zoom in to see where the addresses are, and click a country or dot for its log
+- **Reports**: export a full view, or any set of panels (the Export button), as an HTML page with
+  charts and tables (prints well to PDF), as CSV (a .zip with one file per table) or as plain text
+- History (1 h, 24 h, 7 d, 30 d, 1 y), customisable layout, installable as a web app on phones
 
 ## Screenshots
 
@@ -168,6 +175,9 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
   addresses to devices, a paused device could still reach the internet over IPv6.
 - IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
   World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
+- Single events (firewall log, threats, flows, gateway measurements) are kept for
+  `RETENTION_DAYS` (7). A full view or report reaching further back shows hourly and daily totals
+  for that part and says so. An HTML report shows up to 5,000 rows per table; its CSV has them all.
 - One container per firewall: each has its own data folder and port.
 - A copy of fwdash's database is made daily in `backups/` in the data folder (the newest three are
   kept), and once more before an update changes its tables. To go back: stop fwdash, copy a backup
@@ -187,7 +197,8 @@ go test ./...      # parsers are tested against anonymised OPNsense API samples 
 
 With the `./static` folder mounted (see `docker-compose.example.yml`), changes in `static/` are live
 after a browser reload; Go changes need `docker compose up -d --build`. Every push runs the tests and
-the JavaScript lint on GitHub; a push to `main` or a `v*` tag also publishes the Docker image.
+the JavaScript lint on GitHub. A push to `main` publishes the Docker image as `latest`; a version
+tag such as `v1.2.0` publishes it as `1.2.0` and `1.2`.
 
 ## License
 

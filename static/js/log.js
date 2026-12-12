@@ -1,8 +1,8 @@
-// The firewall log with its filters, the top-blocked lists and the CSV export.
+// The firewall log with its filters and the top-blocked lists.
 // --------------- firewall log ---------------
 import { $, esc, num, hms, PORTS } from './util.js';
 import { S, NAME, R, mark, live, nameOf, isPriv, fwRows, rangeLabel } from './state.js';
-import { openDrawer, closeBtn } from './ui.js';
+import { maxBtn } from './maxview.js';
 import { openIP } from './ipinfo.js';
 function matchFw(e) {
   if (S.act !== 'all' && e.action !== S.act) return false;
@@ -68,40 +68,11 @@ R.tops = () => {
     ['Top block rules hit', t?.topRules || [], (i) => `<span>${esc(i.label || '(no label)')}</span>`, (i) => esc(i.sub || '')],
   ];
   const span = live() ? 'last hour' : rangeLabel();
-  $('#tops').innerHTML = lists.map(([title, items, lab, sub]) => {
+  $('#tops').innerHTML = lists.map(([title, items, lab, sub], li) => {
     const max = items[0]?.n || 1;
-    return `<div class="card"><h2>${title} · ${span}</h2><div class="bars">${items.length ? items.map((i) => `
+    return `<div class="card"><div class="head"><h2>${title} · ${span}</h2>${li === 0 ? maxBtn('tops', 'Top blocked') : ''}</div><div class="bars">${items.length ? items.map((i) => `
       <div class="tl"><div style="min-width:0"><div class="lab">${lab(i)}<span class="sub">${sub(i)}</span></div>
       <div class="t"><i style="width:${(i.n / max * 100).toFixed(1)}%"></i></div></div><span class="n">${num(i.n)}</span></div>`).join('')
       : '<div class="empty">No blocks recorded yet.</div>'}</div></div>`;
   }).join('');
 };
-
-// --------------- CSV export ---------------
-$('#exportBtn').addEventListener('click', () => {
-  const r = live() ? '1h' : ['1h', '24h', '7d'].includes(S.range) ? S.range : '7d'; // detail is kept 7 days
-  const filt = [S.act !== 'all' ? (S.act === 'block' ? 'blocked only' : 'passed only') : '', S.iface ? 'interface ' + S.iface : '', S.search ? '“' + S.search + '”' : ''].filter(Boolean).join(', ');
-  openDrawer(`<div class="head"><h1>Export CSV</h1>${closeBtn}</div>
-    <form id="xForm" class="form">
-      <fieldset class="radios"><legend>What</legend>
-        <label><input type="radio" name="kind" value="fw" checked> Firewall log${filt ? ` <span class="muted small">(uses the log filter: ${esc(filt)})</span>` : ''}</label>
-        <label><input type="radio" name="kind" value="alerts"> Suricata alerts</label>
-        <label><input type="radio" name="kind" value="clients"> Data use per device, per minute</label>
-        <label><input type="radio" name="kind" value="peers"> Device → destination, per minute</label>
-        <label><input type="radio" name="kind" value="traffic"> Interface traffic, per minute</label>
-      </fieldset>
-      <fieldset class="radios"><legend>Period</legend>
-        ${['1h', '24h', '7d'].map((x) => `<label><input type="radio" name="range" value="${x}"${x === r ? ' checked' : ''}> ${{ '1h': 'Last hour', '24h': 'Last 24 hours', '7d': 'Last 7 days' }[x]}</label>`).join('')}
-      </fieldset>
-      <div class="actions"><button type="submit" class="btn" style="background:#0369a1;border-color:#0369a1">Download</button></div>
-      <p class="muted small" style="margin:0">Times are in the firewall’s local time. Big ranges can take a few seconds.</p>
-    </form>`);
-  $('#xForm').onsubmit = (e) => {
-    e.preventDefault();
-    const fd = new FormData(e.target);
-    const p = new URLSearchParams({ kind: fd.get('kind'), range: fd.get('range') });
-    if (fd.get('kind') === 'fw') { if (S.act !== 'all') p.set('action', S.act); if (S.iface) p.set('iface', S.iface); if (S.search) p.set('q', S.search); }
-    const a = document.createElement('a');
-    a.href = '/api/export?' + p; a.download = ''; document.body.appendChild(a); a.click(); a.remove();
-  };
-});

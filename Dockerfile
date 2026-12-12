@@ -5,6 +5,7 @@ WORKDIR /src
 COPY go/go.mod go/go.sum ./
 RUN go mod download
 COPY go/ ./
+COPY static/geo/ /static/geo/
 RUN go test ./... && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /fwdash .
 
 FROM gcr.io/distroless/static-debian12:nonroot

@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -57,6 +58,79 @@ func groupBlockPoints(rows []BlockIP, cc map[string]string, locate func(string) 
 	return out
 }
 
+// remoteCounts counts per remote address (the source, or the destination when
+// the source is a local device) from rows of src, dst, cc, count.
+func remoteCounts(rows interface {
+	Next() bool
+	Scan(...any) error
+}) ([]BlockIP, map[string]string) {
+	n := map[string]int64{}
+	cc := map[string]string{}
+	for rows.Next() {
+		var src, dst, c string
+		var k int64
+		if rows.Scan(&src, &dst, &c, &k) != nil {
+			continue
+		}
+		remote := src
+		if ip := net.ParseIP(src); ip == nil || isPrivate(ip) {
+			remote = dst
+		}
+		n[remote] += k
+		cc[remote] = c
+	}
+	list := make([]BlockIP, 0, len(n))
+	for ip, k := range n {
+		list = append(list, BlockIP{ip, k})
+	}
+	return list, cc
+}
+
+// placePoints turns located points into map dots of kind k, at most max.
+func placePoints(k string, pts []BlockPoint, max int) []MapDot {
+	if len(pts) > max {
+		pts = pts[:max]
+	}
+	out := make([]MapDot, 0, len(pts))
+	for _, p := range pts {
+		x, y := lonLatXY(p.Lat, p.Lon)
+		city := p.City
+		if p.Region != "" && p.Region != p.City {
+			city = strings.TrimPrefix(city+", "+p.Region, ", ")
+		}
+		out = append(out, MapDot{K: k, CC: p.CC, N: p.N, X: x, Y: y, Loc: true, City: city, IPs: p.IPs, Top: p.Top})
+	}
+	return out
+}
+
+// blockPointsBetween is the blocked addresses of from..to (ms) at their
+// approximate location. long reads the daily totals.
+func (a *App) blockPointsBetween(ctx context.Context, from, to int64, long bool) ([]BlockPoint, error) {
+	query := `SELECT src, dst, MAX(cc), COUNT(*) FROM fw WHERE ts>=? AND ts<? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY src, dst`
+	if long {
+		query = `SELECT remote, remote, MAX(cc), SUM(n) FROM fw_src_d WHERE day>=? AND day<? GROUP BY remote`
+		from = dayStart(from)
+	}
+	rows, err := a.st.db.QueryContext(ctx, query, from, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list, cc := remoteCounts(rows)
+	return groupBlockPoints(list, cc, a.geo.Locate), rows.Err()
+}
+
+// threatPointsBetween is the same for medium and high threats.
+func (a *App) threatPointsBetween(ctx context.Context, from, to int64, sev string) ([]BlockPoint, error) {
+	rows, err := a.st.db.QueryContext(ctx, `SELECT src, dst, MAX(cc), COUNT(*) FROM alerts WHERE ts>=? AND ts<? AND sev=? AND cc<>'' AND cc<>'LAN'`+a.mutedSQL()+` GROUP BY src, dst`, from, to, sev)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list, cc := remoteCounts(rows)
+	return groupBlockPoints(list, cc, a.geo.Locate), rows.Err()
+}
+
 func (a *App) handleMapBlocks(w http.ResponseWriter, r *http.Request) {
 	rng := r.URL.Query().Get("range")
 	dur, _ := rangeOf(rng)
@@ -67,40 +141,11 @@ func (a *App) handleMapBlocks(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"ready": false, "points": []BlockPoint{}})
 		return
 	}
-	query := `SELECT src, dst, MAX(cc), COUNT(*) FROM fw
-		WHERE ts>=? AND action='block' AND cc<>'' AND cc<>'LAN' GROUP BY src, dst`
-	if isLongRange(rng) { // daily rollup: already the remote side, busiest 1000 a day
-		query = `SELECT remote, remote, MAX(cc), SUM(n) FROM fw_src_d WHERE day>=? GROUP BY remote`
-		since = dayStart(since)
-	}
-	rows, err := a.st.db.QueryContext(ctx, query, since)
+	pts, err := a.blockPointsBetween(ctx, since, time.Now().UnixMilli()+1, isLongRange(rng))
 	if err != nil {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	n := map[string]int64{}
-	cc := map[string]string{}
-	for rows.Next() {
-		var src, dst, c string
-		var k int64
-		if rows.Scan(&src, &dst, &c, &k) != nil {
-			continue
-		}
-		// the remote side: the source for inbound blocks, the destination
-		// when a local device was stopped from reaching out
-		remote := src
-		if ip := net.ParseIP(src); ip == nil || isPrivate(ip) {
-			remote = dst
-		}
-		n[remote] += k
-		cc[remote] = c
-	}
-	rows.Close()
-	list := make([]BlockIP, 0, len(n))
-	for ip, k := range n {
-		list = append(list, BlockIP{ip, k})
-	}
-	pts := groupBlockPoints(list, cc, a.geo.Locate)
 	if len(pts) > 3000 {
 		pts = pts[:3000]
 	}

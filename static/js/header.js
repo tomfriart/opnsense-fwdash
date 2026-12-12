@@ -2,6 +2,7 @@
 import { $, esc, num, fmtBps, fmtBytes } from './util.js';
 import { S, R, live } from './state.js';
 import { pinnedHigh } from './threats.js';
+import { maxBtn } from './maxview.js';
 
 // --------------- header / health / kpis ---------------
 R.conn = () => {
@@ -27,7 +28,8 @@ R.health = () => {
     <span><span class="k">States</span> <span class="mono">${num(h.states)}</span></span>
     <span><span class="k">Load</span> <span class="mono">${esc(h.load || '—')}</span></span>
     <span><span class="k">Firewall uptime</span> ${esc(h.uptime || '—')}</span>
-    ${(h.gateways || []).filter((g) => !g.online).map((g) => `<span class="tag red">${esc(g.name)} down</span>`).join(' ')}`;
+    ${(h.gateways || []).filter((g) => !g.online).map((g) => `<span class="tag red">${esc(g.name)} down</span>`).join(' ')}
+    <span class="stripmax">${maxBtn('overview', 'Overview')}</span>`;
 };
 
 // A small area graph of one WAN direction. Each graph has its own scale (upload
