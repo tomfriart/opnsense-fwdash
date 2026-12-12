@@ -199,8 +199,8 @@ go test ./...      # parsers are tested against anonymised OPNsense API samples 
 
 With the `./static` folder mounted (see `docker-compose.example.yml`), changes in `static/` are live
 after a browser reload; Go changes need `docker compose up -d --build`. Every push runs the tests and
-the JavaScript lint on GitHub. A push to `main` publishes the Docker image as `latest`; a version
-tag such as `v1.2.0` publishes it as `1.2.0` and `1.2`.
+the JavaScript lint on GitHub, and builds the Docker image. A version tag such as `v1.2.0`
+publishes the image as `1.2.0`, `1.2` and `latest`, so `latest` is always the newest version.
 
 ## License
 
