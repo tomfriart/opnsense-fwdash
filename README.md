@@ -70,6 +70,8 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 
 | | |
 |---|---|
+| ![Full view of the world map with blocks and threats](docs/screenshots/full-map.png) | ![Full view of the threats with the export menu](docs/screenshots/full-threats.png) |
+| **Full view** of any panel · time range, threat signs by level, zoom in to cities | **Reports** · export a full view as HTML, CSV or text |
 | ![World map with GeoIP allow/block](docs/screenshots/map.png) | ![Live firewall log](docs/screenshots/firewall-log.png) |
 | **World map** · click a country to allow or block it | **Live firewall log** · filter by action, interface or text |
 | ![Traffic per device and Suricata threats](docs/screenshots/traffic-threats.png) | ![Who talks to whom](docs/screenshots/flows.png) |
