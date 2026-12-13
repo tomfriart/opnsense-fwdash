@@ -638,11 +638,38 @@ func buildQuality(ctx context.Context, a *App, q *Query, r *Report) error {
 
 // ---------- OPNsense status ----------
 
+// selfStat is the stat for the check of fwdash itself.
+func selfStat(s SelfAudit) Stat {
+	st := Stat{Label: "fwdash itself", Value: "not checked yet", Sub: "checked at OSV.dev once a day"}
+	switch {
+	case s.Off:
+		st.Value, st.Sub = "not checked", "SELF_VULN_CHECK=false"
+	case s.Checked > 0:
+		st.Value = fmt.Sprintf("%d known vulnerabilities", len(s.Vulns))
+		if len(s.Vulns) == 1 {
+			st.Value = "1 known vulnerability"
+		}
+		if len(s.Vulns) == 0 {
+			st.Value = "No known vulnerabilities"
+		} else {
+			st.Color = "#e11d48"
+		}
+		st.Sub = "Go " + orDash(s.Go) + " · checked " + agoText(s.Checked, time.Now())
+		if s.Err != "" {
+			st.Sub += " · the last check failed"
+		}
+	case s.Err != "":
+		st.Sub = "could not check: " + s.Err
+	}
+	return st
+}
+
 func buildOPNsense(ctx context.Context, a *App, q *Query, r *Report) error {
 	a.mu.RLock()
-	f, au := a.firmware, a.audit
+	f, au, self := a.firmware, a.audit, a.selfAudit
 	f.Packages = append([]FwPkg(nil), f.Packages...)
 	au.Vulns = append([]Vuln(nil), au.Vulns...)
+	self.Vulns = append([]SelfVuln(nil), self.Vulns...)
 	configs := append([]ConfigChange(nil), a.configs...)
 	m := a.more
 	ifs := append([]IfHealth(nil), m.IfHealth...)
@@ -665,6 +692,7 @@ func buildOPNsense(ctx context.Context, a *App, q *Query, r *Report) error {
 		{Label: "Version", Value: orDash(f.Version)},
 		{Label: "Updates", Value: upd, Sub: "last check " + orDash(f.Checked)},
 		{Label: "Security", Value: auditText, Sub: auditSub},
+		selfStat(self),
 	}
 	if f.NeedsReboot {
 		r.Stats = append(r.Stats, Stat{Label: "Reboot", Value: "needed", Color: "#e11d48"})
@@ -685,6 +713,13 @@ func buildOPNsense(ctx context.Context, a *App, q *Query, r *Report) error {
 			t.Rows = append(t.Rows, []Cell{txtC(v.Name), txtC(v.Version), txtC(v.Title), txtC(strings.Join(v.CVEs, ", ")), txtC(orDash(v.FixedBy))})
 		}
 		r.add(&Section{Title: "Known vulnerabilities", Table: t})
+	}
+	if len(self.Vulns) > 0 {
+		t := &Table{ID: "selfvulns", Cols: []Col{{Name: "Package"}, {Name: "Version"}, {Name: "Advisory"}, {Name: "ID"}, {Name: "CVEs"}, {Name: "Fixed in"}}}
+		for _, v := range self.Vulns {
+			t.Rows = append(t.Rows, []Cell{txtC(selfPkgName(v.Pkg)), txtC(v.Version), txtC(v.Title), txtC(v.ID), txtC(strings.Join(v.CVEs, ", ")), txtC(orDash(v.Fixed))})
+		}
+		r.add(&Section{Title: "Known vulnerabilities in fwdash itself", Note: "Update fwdash when a newer image is out (docker compose pull).", Table: t})
 	}
 	ct := &Table{ID: "changes", Cols: []Col{{Name: "Time"}, {Name: "Change"}, {Name: "By"}}, Empty: "No changes recorded."}
 	for _, c := range configs {

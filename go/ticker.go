@@ -184,6 +184,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"rules":      a.rules,
 		"firmware":   a.firmware,
 		"audit":      a.audit,
+		"selfAudit":  a.selfAudit,
 		"configs":    a.configs,
 		"muted":      a.muted,
 		"fwIPs":      a.fwIPs,

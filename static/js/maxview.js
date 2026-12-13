@@ -184,7 +184,7 @@ const ON_EVENT = {
   overview: ['fw', 'alerts', 'kpi', 'traffic', 'health'], map: ['fw', 'alerts', 'geo', 'blocked'], fwlog: ['fw'], tops: ['fw'],
   traffic: ['traffic', 'clients'], threats: ['alerts', 'muted'], rules: ['fw', 'rules'], crowdsec: ['crowdsec'], zenarmor: ['zenarmor'],
   devices: ['devices', 'clients', 'names'], wireguard: ['wg'], exposure: ['exposure'], security: ['logins', 'certs'], datause: ['clients', 'limits'],
-  services: ['services'], quality: ['health'], opnsense: ['firmware', 'audit', 'config', 'ifhealth', 'health'], flows: ['clients', 'fw'],
+  services: ['services'], quality: ['health'], opnsense: ['firmware', 'audit', 'selfaudit', 'config', 'ifhealth', 'health'], flows: ['clients', 'fw'],
 };
 // firewall events reach the database within a second of the live event
 const LIVE_DELAY = 700, LIVE_GAP = { map: 2000 };

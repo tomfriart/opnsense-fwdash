@@ -68,6 +68,7 @@ func main() {
 	go func() { st.Run(ctx); close(storeDone) }()
 	go st.RollupLoop(ctx)
 	app.Start(ctx)
+	app.startSelfCheck(ctx, env("SELF_VULN_CHECK", "true") != "false")
 
 	srv := &http.Server{
 		Addr:              ":" + env("HTTP_PORT", "8080"),

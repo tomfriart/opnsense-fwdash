@@ -35,6 +35,8 @@ services:
       # your own reverse proxies (addresses or networks) whose X-Forwarded-For names the real sender;
       # empty: anything on a WireGuard or OpenVPN tunnel
       # TRUSTED_PROXIES: "192.168.1.10"
+      # fwdash checks its own packages at OSV.dev once a day (only names and versions are sent)
+      # SELF_VULN_CHECK: "false"
       # optional: AdGuard Home, for the domains each device looks up
       # ADGUARD_URL: "http://192.168.1.1:3000"
       # ADGUARD_USER: ""

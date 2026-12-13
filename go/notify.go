@@ -68,7 +68,7 @@ var ruleTitles = map[string]string{
 	"conn_lost":       "fwdash loses its connection to OPNsense or AdGuard, or was not running",
 	"config_drift":    "Important settings change (IDS, firewall rules, port forwards, aliases, users, admin access, WireGuard)",
 	"firmware_update": "An OPNsense update is available",
-	"vulnerable":      "OPNsense runs a package with a new known vulnerability (CVE)",
+	"vulnerable":      "OPNsense or fwdash itself runs a package with a new known vulnerability (CVE)",
 	"crowdsec_ban":    "CrowdSec bans an IP",
 	"zenarmor_threat": "Zenarmor detects malware, phishing or similar (not parked or new domains)",
 	"zenarmor_down":   "Zenarmor stops or goes into bypass mode",

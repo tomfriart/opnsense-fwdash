@@ -1,0 +1,39 @@
+name: Vulnerability check
+
+# Weekly, and when the Go code changes: govulncheck reports known
+# vulnerabilities in code fwdash actually calls, in the current code (with the
+# newest Go) and in the program of the published "latest" image (with the Go
+# it was built with). A failed run means: update the module (go get …) or let
+# the next image use a newer Go, and release a new version.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  push:
+    branches: [main]
+    paths: ['go/**', '.github/workflows/vulncheck.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  govulncheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache-dependency-path: go/go.sum
+      - name: The code
+        working-directory: go
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+      - name: The published image
+        if: ${{ !cancelled() }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
+          docker pull -q "$image"
+          id=$(docker create "$image")
+          docker cp "$id:/fwdash" ./fwdash.bin
+          docker rm "$id" >/dev/null
+          cd go && go run golang.org/x/vuln/cmd/govulncheck@latest -mode=binary ../fwdash.bin

@@ -37,6 +37,10 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   lists the packages a pending update changes. Every 6 hours it runs OPNsense's security audit,
   which checks the installed packages against the FreeBSD vulnerability database, and shows each
   vulnerable package with links to its CVEs and whether the pending update installs a newer version
+- **Checks itself**: once a day fwdash compares the Go version and Go modules it was built with, and
+  the packages of its image, with [OSV.dev](https://osv.dev), and shows known vulnerabilities next
+  to OPNsense's (with a notification). Only these package names and versions are sent. Advisories
+  about Go packages fwdash does not contain, or about another operating system, are left out
 - **Configuration history**: fwdash keeps its own copy of the OPNsense configuration each time it
   changes (up to 400 days, secrets not stored) and compares any two versions by section, item and
   field; an urgent alert when IDS settings, firewall rules, port forwards, aliases, users, admin
@@ -148,6 +152,7 @@ Open `http://<docker-host>:8084`.
 | `TZ` | UTC | time zone for quiet hours and reports |
 | `HTTP_PORT` | `8080` | port inside the container |
 | `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
+| `SELF_VULN_CHECK` | `true` | `false` stops fwdash from checking itself at OSV.dev |
 | `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel (a VPS that forwards to you). Other devices could put any address in that header, so it is not trusted from them |
 
 Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
@@ -201,6 +206,9 @@ With the `./static` folder mounted (see `docker-compose.example.yml`), changes i
 after a browser reload; Go changes need `docker compose up -d --build`. Every push runs the tests and
 the JavaScript lint on GitHub, and builds the Docker image. A version tag such as `v1.2.0`
 publishes the image as `1.2.0`, `1.2` and `latest`, so `latest` is always the newest version.
+Every week (and when the Go code changes) `govulncheck` checks the code and the program in the
+published `latest` image for known vulnerabilities in code fwdash calls; a failed run means a new
+release is due.
 
 ## License
 

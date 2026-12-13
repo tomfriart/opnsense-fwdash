@@ -34,6 +34,34 @@ function auditRows() {
     <dt class="top">Affected</dt><dd class="small"><details data-keep="vulns"${openAttr('vulns', pkgs.length <= 3)}><summary>${plural(pkgs.length, 'package', 'packages')} · ${plural(new Set(v.flatMap((x) => x.cves || [])).size, 'CVE', 'CVEs')}</summary>${body}</details></dd>` + when;
 }
 
+// Known vulnerabilities in fwdash itself: the Go version and modules it was
+// built with and the packages of its image, checked at OSV.dev once a day.
+function selfRows() {
+  const a = S.selfAudit || {};
+  const dt = '<dt class="top">fwdash itself</dt>';
+  if (a.off) return dt + '<dd class="muted small">Not checked (SELF_VULN_CHECK=false)</dd>';
+  if (!a.checked) return dt + `<dd class="muted small">${a.err ? 'Could not check yet: ' + esc(a.err) : 'Not checked yet: fwdash checks its own packages at OSV.dev once a day'}</dd>`;
+  const what = `Go ${esc(a.go || '?')}, ${plural(a.modules || 0, 'module', 'modules')}${a.debian ? ', ' + plural(a.debian, 'image package', 'image packages') : ''}`;
+  const other = a.skipped ? ` · ${plural(a.skipped, 'more advisory concerns', 'more advisories concern')} code fwdash does not contain or another system` : '';
+  const foot = `<div class="muted small" style="margin-top:4px" title="${esc(new Date(a.checked).toLocaleString())}">${what} · checked ${ago(a.checked)} at OSV.dev${other}</div>`
+    + (a.err ? `<div class="muted small">The last check failed: ${esc(a.err)}</div>` : '');
+  const v = a.vulns || [];
+  if (!v.length) return dt + `<dd><span class="tag grn">No known vulnerabilities</span>${foot}</dd>`;
+  const name = (p) => (p === 'stdlib' ? 'Go' : p);
+  // one block per package: the newest fix of its advisories brings it up to date
+  const pkgs = [...new Set(v.map((x) => x.pkg))];
+  const body = pkgs.map((p) => {
+    const list = v.filter((x) => x.pkg === p);
+    const fixes = list.map((x) => x.fixed).filter(Boolean);
+    const fix = fixes.length === list.length ? fixes.sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).pop() : '';
+    return `<div class="vpkg"><div><span class="mono">${esc(name(p))} ${esc(list[0].version)}</span> ${fix ? `<span class="tag grn">fixed in ${esc(fix)}</span>` : '<span class="tag gry">not all fixed yet</span>'}</div>
+      ${list.map((x) => `<div class="vadv">${/^https:\/\//.test(x.url || '') ? extLink(x.url, esc(x.title)) : esc(x.title)} <span class="muted mono">${esc(x.id)}</span>${(x.cves || []).length ? `<div class="vcves">${x.cves.map((c) => (CVE_ID.test(c) ? extLink('https://www.cve.org/CVERecord?id=' + c, c, 'mono') : `<span class="mono">${esc(c)}</span>`)).join('')}</div>` : ''}</div>`).join('')}</div>`;
+  }).join('');
+  return dt + `<dd><span class="tag red">${plural(v.length, 'known vulnerability', 'known vulnerabilities')}</span>
+    <div class="muted small" style="margin-top:4px">Update fwdash when a newer image is out (docker compose pull).</div>
+    <details class="small" data-keep="selfvulns"${openAttr('selfvulns', v.length <= 3)}><summary>${plural(pkgs.length, 'package', 'packages')} · ${plural(v.length, 'advisory', 'advisories')}</summary>${body}</details>${foot}</dd>`;
+}
+
 R.opn = () => {
   const f = S.firmware || {};
   const upd = f.status === 'update' || f.status === 'upgrade';
@@ -45,7 +73,7 @@ R.opn = () => {
         ${f.packages.map((p) => `<div class="mono">${esc(p.name)} <span class="muted">${p.kind === 'upgrade' || p.kind === 'downgrade' ? esc(p.from) + ' → ' + esc(p.to) : p.kind === 'remove' ? esc(p.from) + ' (removed)' : esc(p.to) + ' (' + esc(p.kind) + ')'}</span></div>`).join('')}</details></dd>` : ''}
       ${f.major ? `<dt>Major upgrade</dt><dd><span class="tag yel">${esc(f.major)} available</span></dd>` : ''}
       <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd>
-      ${auditRows()}</dl>` : '<div class="empty">Waiting…</div>';
+      ${auditRows()}${selfRows()}</dl>` : '<div class="empty">Waiting…</div>';
   const c = S.configs || [];
   $('#cfgList').innerHTML = c.length ? c.slice(0, 10).map((x) => `<div class="ev${x.id ? ' clickable' : ''}"${x.id ? ` data-cfg="${esc(x.id)}" tabindex="0"` : ''}><span class="mono muted" title="${esc(new Date(x.ts).toLocaleString())}">${ago(x.ts)}</span><span title="${esc(x.desc)}">${esc(x.desc)}</span><span class="muted small">${esc((x.user || '').split('@')[0])}</span></div>`).join('')
     : '<div class="empty">No changes recorded.</div>';

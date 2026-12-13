@@ -7,6 +7,7 @@ import (
 	"context"
 	"log"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -107,6 +108,9 @@ type App struct {
 	rules       []RuleUse
 	firmware    Firmware
 	audit       Audit
+	selfAudit   SelfAudit    // known vulnerabilities in fwdash itself (selfvuln.go)
+	selfHTTP    *http.Client // for OSV.dev
+	selfAPI     string
 	auditAt     time.Time
 	auditVer    string        // OPNsense version the audit was made on
 	proxies     []*net.IPNet  // TRUSTED_PROXIES: may name the real sender (X-Forwarded-For)
@@ -131,6 +135,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 		minuteTS: time.Now().Truncate(time.Minute).UnixMilli(),
 		hosts:    newHostCache(), domains: newDomainMap(), muted: map[int]string{}, gwMin: map[string]*gwAcc{}, peerMin: map[string]*peerAcc{},
 		clientCC: map[string]map[string]bool{}, clientSince: map[string]int64{},
+		selfAudit: SelfAudit{Vulns: []SelfVuln{}}, selfHTTP: &http.Client{Timeout: time.Minute}, selfAPI: osvAPI,
 	}
 	a.countries = []countryMinute{{ts: a.minuteTS, bytes: map[string]int64{}, blocks: map[string]int64{}}}
 	return a
