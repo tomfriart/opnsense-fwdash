@@ -36,6 +36,9 @@ func (a *App) pollAlerts(ctx context.Context) error {
 	var fresh []Alert
 	for _, al := range list {
 		al.Sev, al.Class = a.ruleSev(ctx, al.SID)
+		if al.Iface == "" {
+			al.Iface = a.alertIface(al.Src, al.Dst) // Divert (IPS) mode names no interface
+		}
 		if al.Real != "" && !a.trustedProxy(al.Src) {
 			al.Real = "" // only a proxy of ours may name the real sender
 		}

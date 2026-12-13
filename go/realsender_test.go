@@ -107,3 +107,38 @@ func TestOldDatabaseGetsRealSenderColumn(t *testing.T) {
 		st.db.Close()
 	}
 }
+
+// In Divert (IPS) mode Suricata logs a dropped request twice, with the same
+// time, flow and rule: a "drop" record without the HTTP fields and an "alert"
+// record with them. Both are one threat, which keeps the real sender.
+func TestParseAlertsMergesDivertDropAndAlert(t *testing.T) {
+	raw := []byte(`{"rows":[
+	 {"timestamp":"2026-12-13T21:50:20.498447+0100","flow_id":7,"event_type":"drop","src_ip":"10.99.0.2","src_port":35846,"dest_ip":"192.168.1.53","dest_port":8123,"proto":"TCP","alert":"ET INFO Request to Hidden Environment File - Inbound","alert_sid":2031502,"alert_action":"blocked","direction":"to_server"},
+	 {"timestamp":"2026-12-13T21:50:20.498447+0100","flow_id":7,"event_type":"alert","src_ip":"10.99.0.2","src_port":35846,"dest_ip":"192.168.1.53","dest_port":8123,"proto":"TCP","alert":"ET INFO Request to Hidden Environment File - Inbound","alert_sid":2031502,"alert_action":"blocked","direction":"to_server","http":{"url":"/.env","xff":"203.0.113.9"}}]}`)
+	al, err := ParseAlerts(raw, nil)
+	if err != nil || len(al) != 1 {
+		t.Fatal(err, len(al))
+	}
+	if al[0].Real != "203.0.113.9" || al[0].Action != "blocked" {
+		t.Fatalf("got real %q action %q", al[0].Real, al[0].Action)
+	}
+}
+
+// Divert mode does not say on which interface a packet came in: fwdash names
+// it from the addresses, the private source first.
+func TestAlertIfaceFromAddresses(t *testing.T) {
+	a, _ := newTestApp(t)
+	_, wg, _ := net.ParseCIDR("10.99.0.1/30")
+	_, lan, _ := net.ParseCIDR("192.168.1.1/24")
+	a.ifnets = []ifNet{{name: "VPSTunnel", device: "wg3", net: wg}, {name: "LAN", device: "em0", net: lan}}
+	for _, c := range []struct{ src, dst, want string }{
+		{"10.99.0.2", "192.168.1.53", "VPSTunnel"},
+		{"192.168.1.53", "10.99.0.2", "LAN"},
+		{"203.0.113.9", "192.168.1.53", "LAN"},
+		{"203.0.113.9", "198.51.100.4", ""},
+	} {
+		if got := a.alertIface(c.src, c.dst); got != c.want {
+			t.Errorf("alertIface(%s, %s) = %q, want %q", c.src, c.dst, got, c.want)
+		}
+	}
+}

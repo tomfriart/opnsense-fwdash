@@ -61,6 +61,23 @@ func (a *App) whereFrom(ip string) (text string, tunnel bool) {
 	return s + " (local network)", false
 }
 
+// alertIface names the interface of an alert from its addresses, the
+// source's network first: Suricata in Divert (IPS) mode does not say.
+func (a *App) alertIface(src, dst string) string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, s := range []string{src, dst} {
+		if p := net.ParseIP(s); p != nil {
+			for _, n := range a.ifnets {
+				if n.net.Contains(p) {
+					return n.name
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // localNet names the network of a private address: "VPSTunnel (wg3)" with
 // tunnel=true for a WireGuard or VPN tunnel, "LAN" for a local network.
 func (a *App) localNet(p net.IP) (label string, tunnel, ok bool) {

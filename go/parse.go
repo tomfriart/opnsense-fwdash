@@ -139,6 +139,7 @@ func ParseAlerts(b []byte, ifnames map[string]string) ([]Alert, error) {
 		return nil, err
 	}
 	out := make([]Alert, 0, len(r.Rows))
+	at := map[string]int{} // key -> index in out
 	for _, x := range r.Rows {
 		t, err := time.Parse("2006-01-02T15:04:05.999999-0700", x.Timestamp)
 		if err != nil {
@@ -154,6 +155,21 @@ func ParseAlerts(b []byte, ifnames map[string]string) ([]Alert, error) {
 			a.Iface = n
 		}
 		a.Real = realSender(x.Src, x.Direction, x.HTTP.XFF)
+		// Divert (IPS) mode logs a dropped request twice under one key: a
+		// "drop" record and an "alert" record that has the HTTP fields
+		if i, ok := at[a.Key]; ok {
+			if out[i].Real == "" {
+				out[i].Real = a.Real
+			}
+			if out[i].Iface == "" {
+				out[i].Iface = a.Iface
+			}
+			if a.Action == "blocked" {
+				out[i].Action = a.Action
+			}
+			continue
+		}
+		at[a.Key] = len(out)
 		out = append(out, a)
 	}
 	// oldest first
