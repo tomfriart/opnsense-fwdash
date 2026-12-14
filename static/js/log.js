@@ -4,6 +4,9 @@ import { $, esc, num, hms, PORTS } from './util.js';
 import { S, NAME, R, mark, live, nameOf, isPriv, fwRows, rangeLabel } from './state.js';
 import { maxBtn } from './maxview.js';
 import { openIP } from './ipinfo.js';
+// a pass from or to one of OPNsense's own addresses: fwdash reading the API,
+// the firewall's own outbound traffic. Blocks always show.
+const ownPass = (e) => e.action === 'pass' && (S.fwIPs.includes(e.src) || S.fwIPs.includes(e.dst));
 function matchFw(e) {
   if (S.act !== 'all' && e.action !== S.act) return false;
   if (S.iface && e.iface !== S.iface) return false;
@@ -18,7 +21,9 @@ function matchFw(e) {
 const ipCell = (ip, port, cc) => `${cc && cc !== 'LAN' ? `<span class="cc">${esc(cc)}</span>` : ''}<button type="button" class="ipl" data-ip="${esc(ip)}">${esc(ip)}</button>${port ? `<span class="muted">:${port}</span>` : ''}${nameOf(ip) ? `<span class="nm">${esc(nameOf(ip))}</span>` : ''}`;
 
 R.log = () => {
-  const rows = (fwRows() || []).filter(matchFw);
+  const all = (fwRows() || []).filter(matchFw);
+  const rows = S.hideOwn ? all.filter((e) => !ownPass(e)) : all;
+  const hidden = all.length - rows.length;
   const show = rows.slice(-300).reverse();
   $('#logBody').innerHTML = show.length ? show.map((e) => {
     const srcCC = e.srcCC || (!isPriv(e.src) && e.cc !== 'LAN' ? e.cc : '');
@@ -26,13 +31,13 @@ R.log = () => {
     return `<tr${fresh}><td class="muted">${hms(e.ts)}</td><td><span class="act ${esc(e.action)}">${esc(e.action.toUpperCase())}</span></td>
       <td>${esc(e.iface)}</td><td class="muted">${esc(e.dir)}</td><td>${esc(e.proto)}</td>
       <td>${ipCell(e.src, e.sport, srcCC)}</td><td>${ipCell(e.dst, e.dport, '')}</td><td class="rule" title="${esc(e.rule)}">${esc(e.rule)}</td></tr>`;
-  }).join('') : `<tr><td colspan="8" class="empty">${(fwRows() || []).length ? 'No entries match the filters.' : 'Waiting for firewall log entries… (only rules with “Log” ticked appear)'}</td></tr>`;
+  }).join('') : `<tr><td colspan="8" class="empty">${hidden ? `Only OPNsense's own passes match (${num(hidden)}). Untick “Hide OPNsense's own passes” to see them.` : (fwRows() || []).length ? 'No entries match the filters.' : 'Waiting for firewall log entries… (only rules with “Log” ticked appear)'}</td></tr>`;
   S.freshKeys.clear();
   let foot;
   if (!live()) foot = `History · ${rangeLabel()} · latest ${num((S.hist?.fw || []).length)} entries in range`;
   else if (S.paused) foot = `Paused · ${num(S.newWhilePaused)} new entries waiting`;
   else foot = `Live · ${num(rows.length)} of ${num(S.fw.length)} kept in memory match`;
-  $('#logFoot').textContent = foot + ' · click an IP for details';
+  $('#logFoot').textContent = foot + (hidden ? ` · ${num(hidden)} of OPNsense's own passes hidden` : '') + ' · click an IP for details';
   // interface filter options
   const sel = $('#ifFilter');
   const ifs = [...new Set((fwRows() || []).map((e) => e.iface))].sort();
@@ -52,6 +57,12 @@ $('#actFilter').addEventListener('click', (e) => {
   mark('log');
 });
 $('#ifFilter').addEventListener('change', (e) => { S.iface = e.target.value; mark('log'); });
+$('#hideOwn').checked = S.hideOwn;
+$('#hideOwn').addEventListener('change', (e) => {
+  S.hideOwn = e.target.checked;
+  localStorage.setItem('fwdash.hideOwn', S.hideOwn ? '1' : '0');
+  mark('log');
+});
 let searchT;
 $('#search').addEventListener('input', (e) => { clearTimeout(searchT); searchT = setTimeout(() => { S.search = e.target.value.trim(); mark('log'); }, 150); });
 document.addEventListener('click', (e) => {

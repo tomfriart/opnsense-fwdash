@@ -64,7 +64,7 @@ func (a *App) loadInterfaces(ctx context.Context) error {
 		}
 	}
 	a.mu.Lock()
-	a.ifnames, a.ifkeys = names, keys
+	a.ifnames, a.ifkeys, a.ifdevs = names, keys, devs
 	if len(nets) > 0 {
 		a.ifnets = nets
 		a.vlanKids = vlanKids(devs, parent)

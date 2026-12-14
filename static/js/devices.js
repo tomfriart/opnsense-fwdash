@@ -59,7 +59,7 @@ function renderDevice(d, ipd, note) {
       ${d.dests.length ? `<table class="mini-t">${d.dests.map((x) => `<tr><td><button type="button" class="ipl" data-ip="${esc(x.ip)}">${esc(x.domain || x.host || x.ip)}</button>${x.domain || x.host ? `<div class="mono small muted">${esc(x.ip)}</div>` : ''}</td><td class="small">${x.cc ? `<span class="cc">${esc(x.cc)}</span>` : ''}${esc(x.org || '')}</td><td class="num mono">${fmtBytes(x.bytes)}</td></tr>`).join('')}</table>` : '<div class="empty">No traffic recorded yet. Destinations are stored from now on.</div>'}</div>
     ${dnsSections(d)}
     <div><h2 style="margin-bottom:6px;font-size:14px">Countries it talks to</h2>
-      <div class="chips">${d.countries.length ? d.countries.map((c) => `<span class="chip" style="cursor:default" title="${esc(ccName(c.cc))}${c.firstSeen ? ', first seen ' + esc(new Date(c.firstSeen).toLocaleString()) : ''}"><span class="cc">${esc(c.cc)}</span>${esc(ccName(c.cc))}${c.bytes ? ' · ' + fmtBytes(c.bytes) : ''}${c.firstSeen > week && !learning ? ' <span class="new">NEW</span>' : ''}</span>`).join('') : '<span class="muted small">None yet.</span>'}</div>
+      <div class="chips">${d.countries.length ? d.countries.map((c) => `<span class="chip" style="cursor:default" title="${esc(ccName(c.cc))}${c.firstSeen ? ', first seen ' + esc(new Date(c.firstSeen).toLocaleString([], { hourCycle: 'h23' })) : ''}"><span class="cc">${esc(c.cc)}</span>${esc(ccName(c.cc))}${c.bytes ? ' · ' + fmtBytes(c.bytes) : ''}${c.firstSeen > week && !learning ? ' <span class="new">NEW</span>' : ''}</span>`).join('') : '<span class="muted small">None yet.</span>'}</div>
       <div class="muted small" style="margin-top:6px;line-height:1.5">${learning ? 'Still learning this device’s normal countries (first 24 hours). After that, a new country triggers the “new country” notification.' : 'A country this device has never contacted before triggers the “new country” notification.'}</div></div>
     <div><h2 style="margin-bottom:6px;font-size:14px">Blocked attempts · 7 days · ${num(d.blocked7d)}</h2>
       ${d.blocks.length ? d.blocks.map((b) => `<div class="ev blk"><span class="mono">${num(b.n)}×</span><span class="mono">${esc(b.dst)}${b.dport ? ':' + b.dport : ''}</span><span class="muted small">${esc(b.rule)}</span></div>`).join('') : '<div class="empty">None. Only rules with logging turned on are counted.</div>'}</div>
@@ -109,7 +109,7 @@ function dnsSections(d) {
     domHTML = (top.length ? `<table class="mini-t">${top.map((x) => `<tr><td class="mono small" style="overflow-wrap:anywhere">${esc(x.domain)}</td><td class="num mono">${num(x.n)}</td><td>${x.blocked ? `<span class="tag red" title="Blocked by AdGuard Home">${num(x.blocked)} blocked</span>` : ''}</td></tr>`).join('')}</table>` : '<div class="empty">No lookups recorded yet.</div>')
       + `<h2 style="margin:12px 0 6px;font-size:13px">New today · ${num(fresh.length)}</h2>`
       + (dom.learning ? '<div class="muted small">Collecting a first day of lookups to compare with.</div>'
-        : fresh.length ? `<div class="chips">${fresh.map((x) => `<span class="chip" style="cursor:default" title="first asked ${esc(new Date(x.first).toLocaleTimeString())}"><span class="mono small">${esc(x.domain)}</span>${x.blocked ? ' <span class="tag red">blocked</span>' : ''}</span>`).join('')}</div>` : '<div class="muted small">Nothing new today.</div>');
+        : fresh.length ? `<div class="chips">${fresh.map((x) => `<span class="chip" style="cursor:default" title="first asked ${esc(new Date(x.first).toLocaleTimeString([], { hourCycle: 'h23' }))}"><span class="mono small">${esc(x.domain)}</span>${x.blocked ? ' <span class="tag red">blocked</span>' : ''}</span>`).join('')}</div>` : '<div class="muted small">Nothing new today.</div>');
   }
   const nbHTML = nb.length
     ? nb.map((x) => `<div class="ev"><span class="tag yel">${x.kind === 'asn' ? 'network' : 'service'}</span><span>${esc(x.label)}</span><span class="muted small">${ago(x.first)}</span></div>`).join('')
@@ -125,7 +125,7 @@ function pauseSection(d) {
   const until = S.more.paused?.[ip];
   const paused = until !== undefined;
   return `<div class="pausebox" id="pauseBox"><h2 style="margin-bottom:6px;font-size:14px">Internet access</h2>
-      ${paused ? `<div class="status err" style="margin-bottom:8px">Paused ${until ? 'until ' + new Date(until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'until you resume it'}. The local network still works.</div>
+      ${paused ? `<div class="status err" style="margin-bottom:8px">Paused ${until ? 'until ' + new Date(until).toLocaleTimeString([], { hour: '2-digit', hourCycle: 'h23', minute: '2-digit' }) : 'until you resume it'}. The local network still works.</div>
         <button type="button" class="btn" id="resumeBtn">Resume internet</button>`
       : `<div class="small muted" style="margin-bottom:8px">Block this device from the internet for a while. It can still reach your local network.</div>
         <div class="chips">${[[30, '30 min'], [60, '1 hour'], [180, '3 hours'], [0, 'Until I resume']].map(([v, l]) => `<button type="button" class="btn" data-pause="${v}">${l}</button>`).join('')}</div>`}

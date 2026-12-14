@@ -362,8 +362,13 @@ func buildExposure(ctx context.Context, a *App, q *Query, r *Report) error {
 			enabled++
 		}
 		kind := tagC("WAN rule", "gry")
-		if e.Kind == "forward" {
+		switch {
+		case e.Kind == "forward" && e.Via == "tunnel":
+			kind = tagC("Tunnel forward", "yel")
+		case e.Kind == "forward":
 			kind = tagC("Port forward", "yel")
+		case strings.HasPrefix(e.Iface, "all interfaces"):
+			kind = tagC("Floating rule", "gry")
 		}
 		target := Cell{V: "", T: "this firewall"}
 		if e.Target != "" {
@@ -373,7 +378,7 @@ func buildExposure(ctx context.Context, a *App, q *Query, r *Report) error {
 			txtC(e.Source), txtC(e.Geo), numC(int64(e.States)), numC(e.Packets), numC(e.Blocked), tagC(tagText(e.Enabled, "yes", "no"), map[bool]string{true: "grn", false: "gry"}[e.Enabled])})
 	}
 	r.Stats = []Stat{{Label: "Enabled", Value: fmtNum(int64(enabled)), Sub: "port forwards and inbound WAN rules"}, {Label: "Disabled", Value: fmtNum(int64(len(list) - enabled))}}
-	r.Notes = append(r.Notes, "A forward on an internal interface (LAN, a VPN tunnel) is not reachable from the open internet. Port forwards have no packet counters in pf; “Open now” counts their connections.")
+	r.Notes = append(r.Notes, "Forwards on internal networks (LAN, VLANs) are left out: the internet cannot reach them. A tunnel forward is reachable when the far end of the VPN (a VPS, say) forwards to it. Port forwards have no packet counters in pf; “Open now” counts their connections.")
 	r.add(&Section{Title: "Port forwards and WAN rules", Table: t})
 	return nil
 }

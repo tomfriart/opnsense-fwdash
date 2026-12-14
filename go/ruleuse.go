@@ -96,7 +96,12 @@ func (a *App) pollRules(ctx context.Context) error {
 	}
 	a.mu.Lock()
 	a.rules = ru
+	var ex bool
+	a.more.Exposure, ex = rulePackets(a.more.Exposure, ru)
 	a.mu.Unlock()
 	a.hub.Send("rules", ru)
+	if ex {
+		a.sendMore("exposure")
+	}
 	return nil
 }

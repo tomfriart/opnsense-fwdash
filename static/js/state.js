@@ -11,6 +11,7 @@ export const S = {
   crowdsec: {}, rules: [], firmware: {}, audit: {}, selfAudit: {}, configs: [], muted: {}, fwIPs: [], dnsClients: [], dnsBypass: [], zen: {},
   ruleFilter: 'all', gwRange: '24h', gwName: '', gw: null,
   hideFw: localStorage.getItem('fwdash.hideFw') !== '0',
+  hideOwn: localStorage.getItem('fwdash.hideOwn') !== '0', // firewall log: hide OPNsense's own passes
   more: { exposure: [], logins: [], certs: [], services: [], ifHealth: [], pools: [], temps: [], paused: {}, customRules: [], limits: {} },
   month: null, monthData: null,
   // threats: high alerts pinned for 24 h, and the server's list for the live view

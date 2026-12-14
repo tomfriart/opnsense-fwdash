@@ -18,7 +18,7 @@ export function fmtBytes(b) {
   while (b >= 1000 && i < u.length - 1) { b /= 1000; i++; }
   return (i ? b.toFixed(b >= 100 ? 0 : 1) : b.toFixed(0)) + ' ' + u[i];
 }
-export function hms(ts) { return new Date(ts).toLocaleTimeString([], { hour12: false }); }
+export function hms(ts) { return new Date(ts).toLocaleTimeString([], { hourCycle: 'h23' }); }
 export function ago(ts) {
   if (!ts) return 'never';
   const s = Math.max(0, (Date.now() - ts) / 1000);
@@ -47,6 +47,6 @@ export async function api(path, opts) {
   return j;
 }
 export const post = (path, body) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
-export const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+export const hm = (ms) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', hourCycle: 'h23', minute: '2-digit' });
 export const daysLeft = (ms) => Math.floor((ms - Date.now()) / 864e5);
 export const PORTS = { 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 135: 'RPC', 137: 'NetBIOS', 139: 'NetBIOS', 143: 'IMAP', 161: 'SNMP', 443: 'HTTPS', 445: 'SMB', 465: 'SMTPS', 587: 'Submission', 993: 'IMAPS', 1433: 'MSSQL', 1723: 'PPTP', 1900: 'SSDP', 2222: 'SSH alt', 3306: 'MySQL', 3389: 'RDP', 5060: 'SIP', 5432: 'Postgres', 5900: 'VNC', 6379: 'Redis', 8080: 'HTTP alt', 8443: 'HTTPS alt', 9200: 'Elastic', 11211: 'memcached', 27017: 'MongoDB' };

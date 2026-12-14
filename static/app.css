@@ -401,3 +401,24 @@ table.mt .spark{width:90px;height:18px;vertical-align:middle;margin-left:6px}
 .mmap.not .mto{display:none}
 .sq.dott{border-radius:0;border:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
 .sq.dott.high{background:#f97316}.sq.dott.med{background:#f59e0b}.sq.dott.low{background:#facc15}
+.lowsum{display:flex;flex-direction:column;gap:7px;padding:4px 2px}
+.lowsum .sigrow{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}
+.lowsum .sev{min-width:36px;font-size:10px}.lowsum .n{font:11px var(--mono);color:var(--muted);min-width:34px;text-align:right}
+.lowsum .sig{flex:1;min-width:0;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lowsum .linkbtn{align-self:flex-start}
+.chart .cutnote{position:absolute;top:2px;right:6px;font:11px var(--mono);color:#f59e0b;background:rgba(15,23,42,.85);padding:1px 6px;border-radius:4px;pointer-events:none}
+/* phones: two tiles per row, a compact header, and firewall log rows as small cards */
+@media (max-width:640px){
+  .top{gap:10px}.brand{gap:8px}.brand h1{font-size:18px}.brand .pill{font-size:11px;padding:3px 8px}
+  .controls{gap:8px}#ranges{width:100%}#ranges button{flex:1;padding:0 4px}
+  .controls .btn{padding:0 10px}#rangeNote{order:9;width:100%}
+  .kpis{grid-template-columns:1fr 1fr;gap:10px}.kpi{padding:12px}
+  .kpis{grid-auto-flow:dense}.kpi:has(.ud){grid-column:1/-1}
+  table.log{min-width:0}table.log thead{display:none}
+  table.log tr{display:grid;grid-template-columns:auto auto auto auto 1fr;align-items:center;gap:3px 10px;padding:8px 0;border-top:1px solid var(--line)}
+  table.log td{padding:0;border:0;min-width:0}
+  table.log td:nth-child(n+6){grid-column:1/-1;overflow:hidden;text-overflow:ellipsis}
+  table.log td:nth-child(7)::before{content:"→ ";color:var(--muted)}
+  table.log td.rule{min-width:0;max-width:none;font-size:12px}
+  table.log td.empty{grid-column:1/-1;white-space:normal}
+}

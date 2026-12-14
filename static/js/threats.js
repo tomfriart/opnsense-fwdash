@@ -20,7 +20,7 @@ function threatRow(a, pin) {
   const btn = pin
     ? `<button type="button" class="mute" data-hide="${esc(pin.id)}" data-on="${pin.hidden ? 0 : 1}" title="${pin.hidden ? 'Show it in the pinned list again' : 'Hide this alert (it is still recorded)'}">${pin.hidden ? 'Unhide' : 'Hide'}</button>`
     : muteBtn(a);
-  const when = pin ? new Date(a.ts).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : hms(a.ts);
+  const when = pin ? new Date(a.ts).toLocaleString([], { weekday: 'short', hour: '2-digit', hourCycle: 'h23', minute: '2-digit' }) : hms(a.ts);
   return `<div class="th${pin ? ' pinned' : ''}${pin && pin.hidden ? ' hid' : ''}"><span class="sev ${esc(a.sev)}">${esc(a.sev)}</span><div style="min-width:0;flex:1">
       ${btn}
       <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
@@ -52,6 +52,16 @@ function groupRow(g) {
       <div class="sig" title="${esc(a.sig)}">${esc(a.sig)}</div>
       <div class="meta"><b>${num(g.n)} alerts</b>${sigs.length > 1 ? ` · ${sigs.length} signatures` : ''} · last ${hms(g.last.ts)} · ${ccHTML(a)}${fromHTML(a, false)} → ${g.dsts.size > 1 ? `${g.dsts.size} addresses` : toHTML(a)} · ${esc(a.action)}</div>${list}</div></div>`;
 }
+// only low alerts: their signatures with counts, so the panel still says what Suricata saw
+function lowSummary(all) {
+  const m = new Map();
+  for (const a of all) { const g = m.get(a.sid); if (g) g.n++; else m.set(a.sid, { a, n: 1, src: new Set() }); m.get(a.sid).src.add(a.real || a.src); }
+  const top = [...m.values()].sort((x, y) => y.n - x.n);
+  return `<div class="lowsum"><div class="muted small">Nothing high or medium. Low-severity alerts, most frequent first:</div>
+    ${top.slice(0, 6).map((g) => `<div class="sigrow"><span class="sev Low">Low</span><span class="n">${num(g.n)}×</span><span class="sig" title="${esc(g.a.sig)}">${esc(g.a.sig)}</span><span class="muted small">${g.src.size > 1 ? num(g.src.size) + ' senders' : esc(g.a.real || g.a.src)}</span></div>`).join('')}
+    ${top.length > 6 ? `<div class="muted small">and ${num(top.length - 6)} more signatures</div>` : ''}
+    <button type="button" class="linkbtn small" id="showLowBtn">Show each low alert</button></div>`;
+}
 R.threats = () => {
   const pins = S.pinned.filter((p) => !S.muted[p.sid]);
   const hiddenN = pins.filter((p) => p.hidden).length;
@@ -68,9 +78,10 @@ R.threats = () => {
   $('#showHiddenN').textContent = hiddenN;
   const pinHTML = shownPins.length ? `<div class="pinhead small">High severity · last 24 h</div>${shownPins.map((p) => threatRow(p, p)).join('')}${list.length ? '<div class="pinhead small">Recent</div>' : ''}` : '';
   $('#threats').innerHTML = pinHTML + (list.length ? list.map(groupRow).join('')
-    : (shownPins.length ? '' : `<div class="empty">${all.length ? 'Only low-severity alerts. Tick “Show low” to see them.' : 'No Suricata alerts.'}</div>`));
+    : (shownPins.length ? '' : all.length ? lowSummary(all) : '<div class="empty">No Suricata alerts.</div>'));
 };
 
+document.addEventListener('click', (e) => { if (e.target.id === 'showLowBtn') $('#showLow').click(); });
 // --------------- threats come from the server: exact counts, and noise can't push real alerts out ---------------
 export async function loadThreats() {
   const asked = Date.now();

@@ -8,13 +8,13 @@ R.exposure = () => {
   const list = (S.more.exposure || []).filter((e) => e.enabled);
   const off = (S.more.exposure || []).length - list.length;
   $('#exposure').innerHTML = list.length ? `<table class="rules"><thead><tr><th>What</th><th>Port</th><th>Goes to</th><th>Allowed from</th><th class="num">Open now</th><th class="num">Blocked<br>24 h</th></tr></thead><tbody>
-    ${list.map((e) => `<tr><td><span class="tag ${e.kind === 'forward' ? 'yel' : 'gry'}">${e.kind === 'forward' ? 'Port forward' : 'WAN rule'}</span> ${esc(e.desc || '(no description)')}<div class="muted small">${esc(e.iface)}</div></td>
+    ${list.map((e) => `<tr><td><span class="tag ${e.kind === 'forward' ? 'yel' : 'gry'}">${e.kind === 'forward' ? (e.via === 'tunnel' ? 'Tunnel forward' : 'Port forward') : (e.iface.startsWith('all interfaces') ? 'Floating rule' : 'WAN rule')}</span> ${esc(e.desc || '(no description)')}<div class="muted small">${esc(e.iface)}</div></td>
       <td class="mono">${esc(e.proto || 'any')}/${esc(e.port || 'any')}</td>
       <td class="mono">${e.target ? `<button type="button" class="ipl" data-ip="${esc(e.target)}">${esc(e.target)}</button>${e.tport ? ':' + esc(e.tport) : ''}${nameOf(e.target) ? `<div class="nm small">${esc(nameOf(e.target))}</div>` : ''}` : '<span class="muted">this firewall</span>'}</td>
       <td>${esc(e.source)}${e.geo ? `<div class="small" style="color:${e.geo.startsWith('before') ? '#fbbf24' : 'var(--soft)'}">GeoIP: ${esc(e.geo)}</div>` : ''}</td>
       <td class="num mono">${e.kind === 'forward' ? num(e.states) : '<span class="muted" title="OPNsense counts packets for rules">' + num(e.packets) + ' pkts</span>'}</td>
       <td class="num mono">${e.blocked ? `<span style="color:#fb7185">${num(e.blocked)}</span>` : '0'}</td></tr>`).join('')}</tbody></table>
-    <p class="muted small" style="margin:8px 0 0;line-height:1.5">${off ? num(off) + ' disabled forwards and rules are not shown. ' : ''}A forward on an internal interface (LAN, a VPN tunnel) is not reachable from the open internet.</p>`
+    <p class="muted small" style="margin:8px 0 0;line-height:1.5">${off ? num(off) + ' disabled forwards and rules are not shown. ' : ''}Forwards on internal networks (LAN, VLANs) are left out: the internet cannot reach them. A tunnel forward is reachable when the far end of the VPN (a VPS, say) forwards to it.</p>`
     : '<div class="empty">Nothing is exposed: no enabled port forwards or inbound WAN pass rules.</div>';
 };
 
@@ -24,7 +24,7 @@ R.security = () => {
   const real = ls.filter((l) => !l.fallback);
   const fails = real.filter((l) => !l.ok);
   $('#logins').innerHTML = (fails.length ? `<div class="status err" style="margin-bottom:8px">${num(fails.length)} failed login${fails.length > 1 ? 's' : ''} in the recent log</div>` : '') +
-    (real.length ? `<div class="logins">${real.slice(0, 10).map((l) => `<div class="ev"><span class="mono muted" title="${esc(new Date(l.ts).toLocaleString())}">${ago(l.ts)}</span><span class="k ${l.ok ? 'PASS' : 'BLOCK'}">${l.ok ? 'OK' : 'FAIL'}</span><span>${esc(l.user)} · ${esc(l.service)} · <span class="mono">${esc(l.from)}</span></span></div>`).join('')}</div>`
+    (real.length ? `<div class="logins">${real.slice(0, 10).map((l) => `<div class="ev"><span class="mono muted" title="${esc(new Date(l.ts).toLocaleString([], { hourCycle: 'h23' }))}">${ago(l.ts)}</span><span class="k ${l.ok ? 'PASS' : 'BLOCK'}">${l.ok ? 'OK' : 'FAIL'}</span><span>${esc(l.user)} · ${esc(l.service)} · <span class="mono">${esc(l.from)}</span></span></div>`).join('')}</div>`
       : '<div class="empty">No logins in the recent log.</div>') +
     (ls.length > real.length ? `<p class="muted small" style="margin:6px 0 0">${num(ls.length - real.length)} TOTP-first attempts that were followed by a normal login are hidden.</p>` : '');
   const cs = S.more.certs || [];

@@ -761,8 +761,27 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.Long = long
 	from, to := q.span()
 	act, ifc, text, cc := q.f("action"), q.f("iface"), q.f("q"), strings.ToUpper(q.f("cc"))
+	own := q.f("own") // "show": also the passes to and from OPNsense itself
 	where := ` FROM fw WHERE ts>=? AND ts<?`
 	args := []any{from, to}
+	if own != "show" {
+		own = ""
+		a.mu.RLock()
+		var ips []string
+		for ip := range a.fwIPs {
+			ips = append(ips, ip)
+		}
+		a.mu.RUnlock()
+		if len(ips) > 0 {
+			ph := strings.TrimSuffix(strings.Repeat("?,", len(ips)), ",")
+			where += ` AND NOT (action='pass' AND (src IN (` + ph + `) OR dst IN (` + ph + `)))`
+			for range 2 {
+				for _, ip := range ips {
+					args = append(args, ip)
+				}
+			}
+		}
+	}
 	if act == "block" || act == "pass" {
 		where += ` AND action=?`
 		args = append(args, act)
@@ -797,6 +816,7 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		{Key: "iface", Label: "Interface", Type: "select", Value: ifc, Options: ifOpts},
 		{Key: "cc", Label: "Country", Type: "text", Value: cc},
 		{Key: "q", Label: "Search", Type: "text", Value: text},
+		{Key: "own", Label: "OPNsense's own passes", Type: "select", Value: own, Options: [][2]string{{"", "Hidden"}, {"show", "Shown"}}},
 	}
 	var n, nb, np, nsrc, nport int64
 	a.st.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0), COUNT(DISTINCT src), COUNT(DISTINCT dport)`+where, args...).Scan(&n, &nb, &np, &nsrc, &nport)

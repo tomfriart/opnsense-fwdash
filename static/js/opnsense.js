@@ -17,7 +17,7 @@ $('#opnStatus').addEventListener('toggle', (e) => { const k = e.target.dataset?.
 function auditRows() {
   const a = S.audit || {};
   if (!a.checked) return '<dt>Security</dt><dd class="muted small">Not checked yet: fwdash runs OPNsense\'s security audit every 6 hours</dd>';
-  const when = `<dt>Last audit</dt><dd class="muted small" title="${esc(new Date(a.checked).toLocaleString())}">${ago(a.checked)}</dd>`;
+  const when = `<dt>Last audit</dt><dd class="muted small" title="${esc(new Date(a.checked).toLocaleString([], { hourCycle: 'h23' }))}">${ago(a.checked)}</dd>`;
   const v = a.vulns || [];
   if (!v.length) return '<dt>Security</dt><dd><span class="tag grn">No known vulnerabilities</span></dd>' + when;
   const pkgs = [...new Set(v.map((x) => x.name))];
@@ -43,7 +43,7 @@ function selfRows() {
   if (!a.checked) return dt + `<dd class="muted small">${a.err ? 'Could not check yet: ' + esc(a.err) : 'Not checked yet: fwdash checks its own packages at OSV.dev once a day'}</dd>`;
   const what = `Go ${esc(a.go || '?')}, ${plural(a.modules || 0, 'module', 'modules')}${a.debian ? ', ' + plural(a.debian, 'image package', 'image packages') : ''}`;
   const other = a.skipped ? ` · ${plural(a.skipped, 'more advisory concerns', 'more advisories concern')} code fwdash does not contain or another system` : '';
-  const foot = `<div class="muted small" style="margin-top:4px" title="${esc(new Date(a.checked).toLocaleString())}">${what} · checked ${ago(a.checked)} at OSV.dev${other}</div>`
+  const foot = `<div class="muted small" style="margin-top:4px" title="${esc(new Date(a.checked).toLocaleString([], { hourCycle: 'h23' }))}">${what} · checked ${ago(a.checked)} at OSV.dev${other}</div>`
     + (a.err ? `<div class="muted small">The last check failed: ${esc(a.err)}</div>` : '');
   const v = a.vulns || [];
   if (!v.length) return dt + `<dd><span class="tag grn">No known vulnerabilities</span>${foot}</dd>`;
@@ -75,7 +75,7 @@ R.opn = () => {
       <dt>Last check</dt><dd class="muted small">${esc(f.checked || '—')}</dd>
       ${auditRows()}${selfRows()}</dl>` : '<div class="empty">Waiting…</div>';
   const c = S.configs || [];
-  $('#cfgList').innerHTML = c.length ? c.slice(0, 10).map((x) => `<div class="ev${x.id ? ' clickable' : ''}"${x.id ? ` data-cfg="${esc(x.id)}" tabindex="0"` : ''}><span class="mono muted" title="${esc(new Date(x.ts).toLocaleString())}">${ago(x.ts)}</span><span title="${esc(x.desc)}">${esc(x.desc)}</span><span class="muted small">${esc((x.user || '').split('@')[0])}</span></div>`).join('')
+  $('#cfgList').innerHTML = c.length ? c.slice(0, 10).map((x) => `<div class="ev${x.id ? ' clickable' : ''}"${x.id ? ` data-cfg="${esc(x.id)}" tabindex="0"` : ''}><span class="mono muted" title="${esc(new Date(x.ts).toLocaleString([], { hourCycle: 'h23' }))}">${ago(x.ts)}</span><span title="${esc(x.desc)}">${esc(x.desc)}</span><span class="muted small">${esc((x.user || '').split('@')[0])}</span></div>`).join('')
     : '<div class="empty">No changes recorded.</div>';
 };
 
@@ -83,7 +83,7 @@ $('#cfgList').addEventListener('click', (e) => { const el = e.target.closest('[d
 $('#cfgList').addEventListener('keydown', (e) => { const el = e.target.closest('[data-cfg]'); if (el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDiff(el.dataset.cfg); } });
 async function openDiff(id) {
   const c = (S.configs || []).find((x) => x.id === id) || {};
-  openDrawer(`<div class="head"><div><div class="muted small">Configuration change · ${esc(c.ts ? new Date(c.ts).toLocaleString() : '')}</div><h1 style="font-size:18px;overflow-wrap:anywhere">${esc(c.desc || id)}</h1><div class="muted small">by ${esc(c.user || '?')}</div></div>${closeBtn}</div><div class="muted" id="diffWait">Comparing with the previous version… this takes about 10 seconds.</div>`);
+  openDrawer(`<div class="head"><div><div class="muted small">Configuration change · ${esc(c.ts ? new Date(c.ts).toLocaleString([], { hourCycle: 'h23' }) : '')}</div><h1 style="font-size:18px;overflow-wrap:anywhere">${esc(c.desc || id)}</h1><div class="muted small">by ${esc(c.user || '?')}</div></div>${closeBtn}</div><div class="muted" id="diffWait">Comparing with the previous version… this takes about 10 seconds.</div>`);
   let d;
   try { d = await api('/api/config/diff?id=' + encodeURIComponent(id)); } catch (err) { $('#drawerBody').insertAdjacentHTML('beforeend', `<div class="status err">${esc(err.message)}</div>`); return; }
   const body = d.lines.length ? `<pre class="diff">${d.lines.filter((l) => !/^(---|\+\+\+) /.test(l)).map((l) => `<span class="${l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}">${esc(l)}</span>`).join('\n')}</pre>
@@ -93,7 +93,7 @@ async function openDiff(id) {
 }
 
 // --------------- compare stored configuration versions ---------------
-const cmpWhen = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const cmpWhen = (ts) => new Date(ts).toLocaleString([], { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', hourCycle: 'h23', minute: '2-digit' });
 let cmpSeq = 0;
 async function openCompare() {
   openDrawer(`<div class="head"><div><div class="muted small">OPNsense configuration</div><h1 style="font-size:18px">Compare versions</h1></div>${closeBtn}</div><div id="cmpBody" class="muted">Loading…</div>`);

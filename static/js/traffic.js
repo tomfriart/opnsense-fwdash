@@ -1,6 +1,6 @@
 // Traffic per client, the flow diagram and the gateway quality chart.
 // --------------- traffic per client chart ---------------
-import { $, esc, PALETTE, OTHER, fmtBps, hms, niceMax, api } from './util.js';
+import { $, esc, PALETTE, OTHER, fmtBps, hms, hm, niceMax, api } from './util.js';
 import { S, R, mark, live, nameOf, rangeLabel } from './state.js';
 function chartData() {
   const ser = live() ? S.clientSer : (S.hist?.clientSer || []);
@@ -28,6 +28,16 @@ function chartData() {
 }
 function colorOf(series, ip) { return ip === 'other' ? OTHER : PALETTE[series.indexOf(ip) % PALETTE.length]; }
 
+// the chart's top: the highest value, or, when a few samples tower over the
+// rest (above 3x the 95th percentile), 1.5x that percentile
+export function chartScale(vals) {
+  let peak = 0;
+  for (const v of vals) if (v > peak) peak = v;
+  const pos = vals.filter((v) => v > 0).sort((a, b) => a - b);
+  const p95 = pos.length >= 20 ? pos[Math.floor(pos.length * 0.95)] : 0;
+  const top = p95 > 0 && peak > 3 * p95 ? p95 * 1.5 : peak;
+  return { max: niceMax(top * 1.05) || 1, peak: { v: peak } };
+}
 R.chart = () => {
   const { series, rows, line } = chartData();
   const el = $('#chart');
@@ -36,12 +46,22 @@ R.chart = () => {
   const t0 = Math.min(rows[0]?.ts ?? Infinity, line[0]?.ts ?? Infinity);
   const t1 = Math.max(rows[rows.length - 1]?.ts ?? 0, line[line.length - 1]?.ts ?? 0);
   const span = Math.max(1, t1 - t0);
-  let max = 0;
-  for (const r of rows) max = Math.max(max, series.reduce((a, s) => a + (r.v[s] || 0), 0));
-  for (const p of line) max = Math.max(max, p.v);
-  max = niceMax(max * 1.05);
+  // the scale follows the usual traffic: a short spike far above it would
+  // flatten everything else, so it is cut off and marked instead
+  const pts = rows.map((r) => [r.ts, series.reduce((a, s) => a + (r.v[s] || 0), 0)]).concat(line.map((p) => [p.ts, p.v]));
+  const { max, peak } = chartScale(pts.map((p) => p[1]));
   const X = (ts) => ((ts - t0) / span * 800).toFixed(1);
-  const Y = (v) => (200 - v / max * 200).toFixed(1);
+  const Y = (v) => (200 - Math.min(v, max) / max * 200).toFixed(1);
+  let cutMarks = '', cutNote = '';
+  if (peak.v > max) {
+    let lastX = -99;
+    for (const [ts, v] of pts.sort((a, b) => a[0] - b[0])) {
+      const x = +X(ts);
+      if (v > max && x - lastX > 10) { cutMarks += `<path d="M${x - 5},0L${x + 5},0L${x},9Z" fill="#f59e0b"></path>`; lastX = x; }
+    }
+    const pk = pts.find((p) => p[1] === peak.v);
+    cutNote = `<div class="cutnote" title="The scale follows the usual traffic. Hover the chart for exact values.">▲ peak ${fmtBps(peak.v)} at ${esc(hm(pk[0]))}, cut off</div>`;
+  }
   let paths = '';
   const acc = rows.map(() => 0);
   for (const s of series) {
@@ -54,12 +74,12 @@ R.chart = () => {
   }
   const lineD = line.length > 1 ? `<path d="M${line.map((p) => X(p.ts) + ',' + Y(p.v)).join('L')}" fill="none" stroke="#e5e7eb" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"></path>` : '';
   const ticks = [1, 0.75, 0.5, 0.25, 0].map((f) => fmtBps(max * f));
-  const xl = [0, 1 / 3, 2 / 3, 1].map((f) => (span > 20 * 864e5 ? new Date(t0 + span * f).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t0 + span * f).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', ...(span > 864e5 ? { day: 'numeric', month: 'short' } : {}) })));
+  const xl = [0, 1 / 3, 2 / 3, 1].map((f) => (span > 20 * 864e5 ? new Date(t0 + span * f).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t0 + span * f).toLocaleTimeString([], { hour: '2-digit', hourCycle: 'h23', minute: '2-digit', ...(span > 864e5 ? { day: 'numeric', month: 'short' } : {}) })));
   el.innerHTML = `<div class="yax">${ticks.map((t) => `<span>${t}</span>`).join('')}</div>
     <div class="plot"><svg viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label="Stacked chart of traffic per client">
       <g stroke="#1f2937" stroke-width="1">${[0, 50, 100, 150].map((y) => `<line x1="0" y1="${y}" x2="800" y2="${y}" vector-effect="non-scaling-stroke"></line>`).join('')}</g>
-      ${paths}${lineD}<line id="cursor" x1="0" y1="0" x2="0" y2="200" stroke="#e5e7eb" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" visibility="hidden"></line></svg>
-      <div class="xax">${xl.map((t) => `<span>${t}</span>`).join('')}</div><div class="hover" id="chartHover" hidden></div></div>`;
+      ${paths}${lineD}${cutMarks}<line id="cursor" x1="0" y1="0" x2="0" y2="200" stroke="#e5e7eb" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" visibility="hidden"></line></svg>
+      <div class="xax">${xl.map((t) => `<span>${t}</span>`).join('')}</div>${cutNote}<div class="hover" id="chartHover" hidden></div></div>`;
   const last = rows[rows.length - 1]?.v || {};
   $('#chartLegend').innerHTML = series.filter((s) => rows.some((r) => r.v[s])).map((s) => `<button type="button" class="chip" ${s !== 'other' ? `data-open-ip="${esc(s)}"` : ''}><span class="sq" style="background:${colorOf(series, s)}"></span>${esc(s === 'other' ? 'Other clients' : (nameOf(s) || s))} ${s !== 'other' && nameOf(s) ? `<span class="mono muted">${esc(s)}</span>` : ''} <span class="mono">${fmtBps(last[s] || 0)}</span></button>`).join('')
     + `<span class="chip" style="cursor:default"><span class="sq" style="background:none;border-top:2px dashed #e5e7eb;height:0"></span>${esc(S.chartIf)} total</span>`;
@@ -227,8 +247,8 @@ R.gw = () => {
   const bw = Math.max(1.5, (W - L - Rr) * (g.bucket * 1000) / (t1 - t0));
   let lossBars = '', downBars = '';
   for (const p of pts) {
-    if (p.down > 0) downBars += `<rect x="${x(p.ts).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${H - T - B}" fill="#f43f5e" opacity=".18"><title>${esc(new Date(p.ts).toLocaleString())}: gateway down</title></rect>`;
-    if (p.loss > 0.05) lossBars += `<rect x="${x(p.ts).toFixed(1)}" y="${yL(p.loss).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - yL(p.loss)).toFixed(1)}" fill="#fb7185" opacity=".75"><title>${esc(new Date(p.ts).toLocaleString())}: ${p.loss.toFixed(1)}% loss</title></rect>`;
+    if (p.down > 0) downBars += `<rect x="${x(p.ts).toFixed(1)}" y="${T}" width="${bw.toFixed(1)}" height="${H - T - B}" fill="#f43f5e" opacity=".18"><title>${esc(new Date(p.ts).toLocaleString([], { hourCycle: 'h23' }))}: gateway down</title></rect>`;
+    if (p.loss > 0.05) lossBars += `<rect x="${x(p.ts).toFixed(1)}" y="${yL(p.loss).toFixed(1)}" width="${bw.toFixed(1)}" height="${(H - B - yL(p.loss)).toFixed(1)}" fill="#fb7185" opacity=".75"><title>${esc(new Date(p.ts).toLocaleString([], { hourCycle: 'h23' }))}: ${p.loss.toFixed(1)}% loss</title></rect>`;
     if (p.delay == null) { line += path ? `<path d="${path}" fill="none" stroke="#38bdf8" stroke-width="1.6"/>` : ''; path = ''; continue; }
     path += `${path ? 'L' : 'M'}${(x(p.ts) + bw / 2).toFixed(1)},${yD(p.delay).toFixed(1)}`;
   }
@@ -239,7 +259,7 @@ R.gw = () => {
     axes += `<line x1="${L}" x2="${W - Rr}" y1="${y}" y2="${y}" stroke="#1e293b"/><text x="${L - 6}" y="${y + 4}" text-anchor="end" fill="#64748b" font-size="11">${v.toFixed(v < 10 ? 1 : 0)} ms</text>`;
     axes += `<text x="${W - Rr + 6}" y="${y + 4}" fill="#9f5868" font-size="11">${25 * i}%</text>`;
   }
-  const fmtT = (t) => S.gwRange === '7d' ? new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const fmtT = (t) => S.gwRange === '7d' ? new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : new Date(t).toLocaleTimeString([], { hour: '2-digit', hourCycle: 'h23', minute: '2-digit' });
   for (let i = 0; i <= 4; i++) { const t = t0 + (t1 - t0) * i / 4; axes += `<text x="${x(t)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === 4 ? 'end' : 'middle'}" fill="#64748b" font-size="11">${fmtT(t)}</text>`; }
   el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency and packet loss for ${esc(S.gwName)}">${axes}${downBars}${lossBars}${line}</svg>`;
   const sorted = delays.slice().sort((a, b) => a - b);

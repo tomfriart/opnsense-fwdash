@@ -246,3 +246,19 @@ func TestLongRangeUsesRollups(t *testing.T) {
 		t.Fatalf("blocks from rollups: %q", blocks)
 	}
 }
+
+// Passes to and from OPNsense itself (fwdash polling the API, the firewall's
+// own outbound traffic) flood the log; they are hidden unless asked for.
+// Blocks of traffic to the firewall always stay.
+func TestFirewallLogHidesFirewallsOwnPasses(t *testing.T) {
+	a, h := seedReportData(t)
+	a.mu.Lock()
+	a.fwIPs = map[string]bool{"192.0.2.1": true} // the seeded rows all go to 192.0.2.1
+	a.mu.Unlock()
+	if n := tableOf(panelJSON(t, h, "/api/panel?id=fwlog&range=24h"), "log").Total; n != 30 {
+		t.Fatalf("default: %d rows, want the 30 blocks only", n)
+	}
+	if n := tableOf(panelJSON(t, h, "/api/panel?id=fwlog&range=24h&own=show"), "log").Total; n != 40 {
+		t.Fatalf("own=show: %d rows, want 40", n)
+	}
+}

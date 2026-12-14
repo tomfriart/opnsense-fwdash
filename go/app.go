@@ -66,6 +66,7 @@ type App struct {
 	ifnets      []ifNet             // the firewall's own subnets, per interface
 	ifkeys      map[string]string   // config key -> description (wan -> WAN)
 	vlanKids    map[string][]string // interface key -> keys of the VLANs on its port
+	ifdevs      map[string]string   // interface key -> device (wan -> vlan0.20)
 	fwIPs       map[string]bool     // the firewall's own addresses
 	fw          []FwEvent
 	pendingFw   []FwEvent

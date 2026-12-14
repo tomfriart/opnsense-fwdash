@@ -35,7 +35,7 @@ function renderIP(d, msg) {
       <dt>Country</dt><dd>${priv ? 'Local network' : esc((NAME[g.cc] || '?') + ' (' + (g.cc || '?') + ')')}</dd>
       <dt>Reverse DNS</dt><dd class="mono">${esc(d.rdns || 'no PTR record')}</dd>
       ${priv ? '' : `<dt>Network owner</dt><dd>${esc(g.org || '?')}${g.asn ? ' · AS' + g.asn : ''}</dd>`}
-      <dt>First seen</dt><dd>${d.firstSeen ? ago(d.firstSeen) + ' <span class="muted small">(' + new Date(d.firstSeen).toLocaleString() + ')</span>' : 'not in history'}</dd>
+      <dt>First seen</dt><dd>${d.firstSeen ? ago(d.firstSeen) + ' <span class="muted small">(' + new Date(d.firstSeen).toLocaleString([], { hourCycle: 'h23' }) + ')</span>' : 'not in history'}</dd>
       <dt>Last seen</dt><dd>${d.lastSeen ? ago(d.lastSeen) : '—'}</dd>
     </dl>
     <div class="mini"><div><span class="muted small">Blocks · 24 h</span><b style="color:#fb7185">${num(d.blocks24h)}</b></div>

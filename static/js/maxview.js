@@ -202,7 +202,7 @@ const span = () => (V.data ? V.data.to - V.data.from : 0);
 function fmtTime(ms) {
   if (!ms) return '';
   const d = new Date(ms);
-  return span() > 6 * 36e5 || !V.data?.ranged ? d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }) : d.toLocaleTimeString([], { hour12: false });
+  return span() > 6 * 36e5 || !V.data?.ranged ? d.toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', hourCycle: 'h23', minute: '2-digit', second: '2-digit' }) : d.toLocaleTimeString([], { hourCycle: 'h23' });
 }
 function fmtUnit(v, unit) {
   if (unit === 'bps') return fmtBps(v);
@@ -224,7 +224,7 @@ function cell(col, c) {
   else if (c.k === 'act') h = `<span class="act ${esc(c.v)}">${esc(String(t).toUpperCase())}</span>`;
   else if (c.k === 'sev') h = c.v ? `<span class="sev ${esc(c.v)}">${esc(c.v)}</span>` : '';
   else if (c.k?.startsWith('tag-')) h = `<span class="tag ${esc(c.k.slice(4))}">${esc(t)}</span>`;
-  else if (c.k === 'time') h = `<span title="${esc(c.v ? new Date(c.v).toLocaleString() : '')}">${esc(t)}</span>`;
+  else if (c.k === 'time') h = `<span title="${esc(c.v ? new Date(c.v).toLocaleString([], { hourCycle: 'h23' }) : '')}">${esc(t)}</span>`;
   else h = esc(t);
   if (c.s) h += spark(c.s);
   if (c.n) h += `<div class="mn">${esc(c.n)}</div>`;
@@ -268,7 +268,7 @@ const held = (el) => el.querySelector('.mchart:hover, .mdrag') || (el !== docume
 function render(d, quiet) {
   const body = $('#mvBody');
   const scroll = body.scrollTop;
-  $('#mvRange').innerHTML = isLive() ? `<span class="mlive${V.paused ? ' off' : ''}"><i></i>${V.paused ? 'Paused' : 'Live'}</span> ${d.ranged ? 'last 15 minutes · ' : ''}updated ${esc(new Date(d.made).toLocaleTimeString([], { hour12: false }))}`
+  $('#mvRange').innerHTML = isLive() ? `<span class="mlive${V.paused ? ' off' : ''}"><i></i>${V.paused ? 'Paused' : 'Live'}</span> ${d.ranged ? 'last 15 minutes · ' : ''}updated ${esc(new Date(d.made).toLocaleTimeString([], { hourCycle: 'h23' }))}`
     : esc(`${d.rangeText} · ${new Date(d.from).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })} – ${new Date(d.to).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}`);
   renderTools(d);
   renderBar(d);
@@ -433,7 +433,7 @@ function wireChart(el, c) {
     const rows = c.series.filter((s) => s.v[i]).map((s) => `<div class="r"><span><span style="color:${s.color}">■</span> ${esc(s.name)}</span><span class="mono">${fmtUnit(s.v[i], c.unit)}</span></div>`).join('');
     const stacked = c.kind !== 'line' ? c.series.filter((s) => !s.line).reduce((a, s) => a + (s.v[i] || 0), 0) : null;
     hov.hidden = false;
-    hov.innerHTML = `<div class="mono muted">${esc(new Date(c.t[i]).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false }))}${stacked != null && c.series.length > 1 ? ' · ' + fmtUnit(stacked, c.unit) : ''}</div>${rows || '<div class="muted">nothing</div>'}`;
+    hov.innerHTML = `<div class="mono muted">${esc(new Date(c.t[i]).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', hourCycle: 'h23', minute: '2-digit' }))}${stacked != null && c.series.length > 1 ? ' · ' + fmtUnit(stacked, c.unit) : ''}</div>${rows || '<div class="muted">nothing</div>'}`;
     const left = xOf(i) + 14, w = el.clientWidth;
     hov.style.left = (left + hov.offsetWidth > w ? xOf(i) - hov.offsetWidth - 14 : left) + 'px';
     if (down != null) {
