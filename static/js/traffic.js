@@ -31,22 +31,6 @@ function chartData() {
 }
 function colorOf(series, ip) { return ip === 'other' ? OTHER : PALETTE[series.indexOf(ip) % PALETTE.length]; }
 
-// averages per step: the interface counters come every 2 s and the clients
-// every ~7 s, so raw samples are needles; per step they show what was used
-export function avgSteps(pts, step) {
-  const m = new Map();
-  for (const p of pts) {
-    const k = Math.floor(p.ts / step);
-    let b = m.get(k);
-    if (!b) m.set(k, (b = { ts: k * step + step / 2, n: 0, v: {} }));
-    b.n++;
-    for (const key in p.v) b.v[key] = (b.v[key] || 0) + p.v[key];
-  }
-  return [...m.values()].sort((a, b) => a.ts - b.ts).map((b) => {
-    for (const key in b.v) b.v[key] /= b.n;
-    return { ts: b.ts, v: b.v };
-  });
-}
 // the y axis: straight, or logarithmic (one band per factor 10) when the top
 // is over 20x the usual total, so a burst and normal traffic both show
 export function yScale(totals) {
@@ -66,11 +50,8 @@ export function yScale(totals) {
   return { log: true, Y, ticks };
 }
 R.chart = () => {
-  const { series, rows: raw, line: rawLine } = chartData();
-  const spanRaw = Math.max(raw[raw.length - 1]?.ts ?? 0, rawLine[rawLine.length - 1]?.ts ?? 0) - Math.min(raw[0]?.ts ?? Infinity, rawLine[0]?.ts ?? Infinity);
-  const step = Math.max(30e3, (spanRaw > 0 ? spanRaw : 0) / 90);
-  const rows = avgSteps(raw, step);
-  const line = avgSteps(rawLine.map((p) => ({ ts: p.ts, v: { t: p.v } })), step).map((p) => ({ ts: p.ts, v: p.v.t }));
+  // every sample as it came (interface every 2 s, clients every ~7 s)
+  const { series, rows, line } = chartData();
   const el = $('#chart');
   $('#chartTitle').textContent = 'Traffic per client · ' + (live() ? 'last 15 min' : rangeLabel());
   if (rows.length < 2 && line.length < 2) { el.innerHTML = '<div class="empty">Collecting traffic samples… (top talkers update every ~7 s)</div>'; $('#chartLegend').innerHTML = ''; return; }
@@ -99,7 +80,7 @@ R.chart = () => {
       <g stroke="#1f2937" stroke-width="1">${sc.ticks.map(([y]) => `<line x1="0" y1="${y.toFixed(1)}" x2="800" y2="${y.toFixed(1)}" vector-effect="non-scaling-stroke"></line>`).join('')}</g>
       ${paths}${lineD}<line id="cursor" x1="0" y1="0" x2="0" y2="200" stroke="#e5e7eb" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" visibility="hidden"></line></svg>
       <div class="xax">${xl.map((t) => `<span>${t}</span>`).join('')}</div><div class="hover" id="chartHover" hidden></div></div>`;
-  const last = raw[raw.length - 1]?.v || {};
+  const last = rows[rows.length - 1]?.v || {};
   $('#chartLegend').innerHTML = series.filter((s) => rows.some((r) => r.v[s])).map((s) => `<button type="button" class="chip" ${s !== 'other' ? `data-open-ip="${esc(s)}"` : ''}><span class="sq" style="background:${colorOf(series, s)}"></span>${esc(s === 'other' ? 'Other clients' : (nameOf(s) || s))} ${s !== 'other' && nameOf(s) ? `<span class="mono muted">${esc(s)}</span>` : ''} <span class="mono">${fmtBps(last[s] || 0)}</span></button>`).join('')
     + `<span class="chip" style="cursor:default"><span class="sq" style="background:none;border-top:2px dashed #e5e7eb;height:0"></span>${esc(S.chartIf)} total</span>`;
   const plot = el.querySelector('.plot');
