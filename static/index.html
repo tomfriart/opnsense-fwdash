@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fwdash</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="app.css?v=52">
+<link rel="stylesheet" href="app.css?v=54">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -137,12 +137,12 @@
       </div>
     </div>
     <div id="ruleSum" class="muted small"></div>
-    <div class="scroll rule-wrap">
+    <div class="fillbox"><div class="scroll rule-wrap fill">
       <table class="rules">
         <thead><tr><th>Rule</th><th>Interface</th><th>Action</th><th class="num">Packets</th><th class="num">Data</th><th class="num">States now</th><th class="num">Evaluated</th></tr></thead>
         <tbody id="ruleBody"></tbody>
       </table>
-    </div>
+    </div></div>
   </section>
   <section class="card side" aria-label="CrowdSec">
     <div class="head"><h2>CrowdSec</h2><span id="csState" class="muted small"></span></div>
@@ -201,7 +201,7 @@
   </section>
   <section class="card side" aria-label="OPNsense services">
     <div class="head"><h2>OPNsense services</h2><span id="svcSum" class="muted small"></span></div>
-    <div id="services" class="svc-wrap"></div>
+    <div class="fillbox short"><div id="services" class="svc-wrap fill"></div></div>
   </section>
 </div>
 
@@ -251,6 +251,6 @@
   <div class="drawer-in" id="drawerBody"></div>
 </aside>
 
-<script type="module" src="js/main.js?v=52"></script>
+<script type="module" src="js/main.js?v=54"></script>
 </body>
 </html>

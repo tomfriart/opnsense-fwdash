@@ -64,6 +64,9 @@ func ParseRuleUse(rulesJSON, statsJSON []byte) ([]RuleUse, error) {
 	out := []RuleUse{}
 	for _, x := range r.Rows {
 		u := RuleUse{UUID: x.UUID, Desc: x.Desc, Iface: x.Iface, Action: x.Action, Enabled: truthy(x.Enabled), Auto: truthy(x.Auto)}
+		if u.Action == "" {
+			u.Action = "pass" // plugin rules leave it out; OPNsense passes them
+		}
 		if u.Iface == "" {
 			if s, ok := x.IfRaw.(string); ok {
 				u.Iface = s

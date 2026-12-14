@@ -63,3 +63,12 @@ func TestSourceCountry(t *testing.T) {
 		}
 	}
 }
+
+// Plugin rules (Kea's "allow access to DHCP server") come without an
+// action: OPNsense passes them.
+func TestRuleWithoutActionPasses(t *testing.T) {
+	ru, err := ParseRuleUse([]byte(`{"rows":[{"uuid":"x","description":"allow access to DHCP server","action":"","enabled":"1","is_automatic":true}]}`), []byte(`{"stats":{}}`))
+	if err != nil || ru[0].Action != "pass" {
+		t.Fatalf("%+v %v", ru, err)
+	}
+}

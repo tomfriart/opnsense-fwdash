@@ -1,6 +1,6 @@
 // Traffic per client, the flow diagram and the gateway quality chart.
 // --------------- traffic per client chart ---------------
-import { $, esc, PALETTE, OTHER, fmtBps, hms, hm, niceMax, api } from './util.js';
+import { $, esc, PALETTE, OTHER, fmtBps, hms, niceMax, api } from './util.js';
 import { S, R, mark, live, nameOf, rangeLabel } from './state.js';
 function chartData() {
   const ser = live() ? S.clientSer : (S.hist?.clientSer || []);
@@ -31,40 +31,55 @@ function chartData() {
 }
 function colorOf(series, ip) { return ip === 'other' ? OTHER : PALETTE[series.indexOf(ip) % PALETTE.length]; }
 
-// the chart's top: the highest value, or, when a few samples tower over the
-// rest (above 3x the 95th percentile), 1.5x that percentile
-export function chartScale(vals) {
-  let peak = 0;
-  for (const v of vals) if (v > peak) peak = v;
-  const pos = vals.filter((v) => v > 0).sort((a, b) => a - b);
-  const p95 = pos.length >= 20 ? pos[Math.floor(pos.length * 0.95)] : 0;
-  const top = p95 > 0 && peak > 3 * p95 ? p95 * 1.5 : peak;
-  return { max: niceMax(top * 1.05) || 1, peak: { v: peak } };
+// averages per step: the interface counters come every 2 s and the clients
+// every ~7 s, so raw samples are needles; per step they show what was used
+export function avgSteps(pts, step) {
+  const m = new Map();
+  for (const p of pts) {
+    const k = Math.floor(p.ts / step);
+    let b = m.get(k);
+    if (!b) m.set(k, (b = { ts: k * step + step / 2, n: 0, v: {} }));
+    b.n++;
+    for (const key in p.v) b.v[key] = (b.v[key] || 0) + p.v[key];
+  }
+  return [...m.values()].sort((a, b) => a.ts - b.ts).map((b) => {
+    for (const key in b.v) b.v[key] /= b.n;
+    return { ts: b.ts, v: b.v };
+  });
+}
+// the y axis: straight, or logarithmic (one band per factor 10) when the top
+// is over 20x the usual total, so a burst and normal traffic both show
+export function yScale(totals) {
+  let top = 0;
+  for (const v of totals) if (v > top) top = v;
+  const pos = totals.filter((v) => v > 0).sort((a, b) => a - b);
+  const mid = pos.length ? pos[Math.floor(pos.length / 2)] : 0;
+  if (!(mid > 0 && top > 20 * mid)) {
+    const max = niceMax(top * 1.05) || 1;
+    return { log: false, Y: (v) => 200 - Math.min(v, max) / max * 200, ticks: [1, 0.75, 0.5, 0.25, 0].map((f) => [200 - f * 200, max * f]) };
+  }
+  const hi = Math.ceil(Math.log10(top * 1.05));
+  const lo = Math.max(3, Math.min(hi - 3, Math.floor(Math.log10(mid)) - 1)); // at least 1 kbps, at least 3 bands
+  const Y = (v) => (v <= 10 ** lo ? 200 : 200 - (Math.log10(v) - lo) / (hi - lo) * 200);
+  const ticks = [];
+  for (let e = hi; e >= lo; e--) ticks.push([Y(10 ** e), 10 ** e]);
+  return { log: true, Y, ticks };
 }
 R.chart = () => {
-  const { series, rows, line } = chartData();
+  const { series, rows: raw, line: rawLine } = chartData();
+  const spanRaw = Math.max(raw[raw.length - 1]?.ts ?? 0, rawLine[rawLine.length - 1]?.ts ?? 0) - Math.min(raw[0]?.ts ?? Infinity, rawLine[0]?.ts ?? Infinity);
+  const step = Math.max(30e3, (spanRaw > 0 ? spanRaw : 0) / 90);
+  const rows = avgSteps(raw, step);
+  const line = avgSteps(rawLine.map((p) => ({ ts: p.ts, v: { t: p.v } })), step).map((p) => ({ ts: p.ts, v: p.v.t }));
   const el = $('#chart');
   $('#chartTitle').textContent = 'Traffic per client · ' + (live() ? 'last 15 min' : rangeLabel());
   if (rows.length < 2 && line.length < 2) { el.innerHTML = '<div class="empty">Collecting traffic samples… (top talkers update every ~7 s)</div>'; $('#chartLegend').innerHTML = ''; return; }
   const t0 = Math.min(rows[0]?.ts ?? Infinity, line[0]?.ts ?? Infinity);
   const t1 = Math.max(rows[rows.length - 1]?.ts ?? 0, line[line.length - 1]?.ts ?? 0);
   const span = Math.max(1, t1 - t0);
-  // the scale follows the usual traffic: a short spike far above it would
-  // flatten everything else, so it is cut off and marked instead
-  const pts = rows.map((r) => [r.ts, series.reduce((a, s) => a + (r.v[s] || 0), 0)]).concat(line.map((p) => [p.ts, p.v]));
-  const { max, peak } = chartScale(pts.map((p) => p[1]));
+  const sc = yScale(rows.map((r) => series.reduce((a, k) => a + (r.v[k] || 0), 0)).concat(line.map((p) => p.v)));
   const X = (ts) => ((ts - t0) / span * 800).toFixed(1);
-  const Y = (v) => (200 - Math.min(v, max) / max * 200).toFixed(1);
-  let cutMarks = '', cutNote = '';
-  if (peak.v > max) {
-    let lastX = -99;
-    for (const [ts, v] of pts.sort((a, b) => a[0] - b[0])) {
-      const x = +X(ts);
-      if (v > max && x - lastX > 10) { cutMarks += `<path d="M${x - 5},0L${x + 5},0L${x},9Z" fill="#f59e0b"></path>`; lastX = x; }
-    }
-    const pk = pts.find((p) => p[1] === peak.v);
-    cutNote = `<div class="cutnote" title="The scale follows the usual traffic. Hover the chart for exact values.">▲ peak ${fmtBps(peak.v)} at ${esc(hm(pk[0]))}, cut off</div>`;
-  }
+  const Y = (v) => sc.Y(v).toFixed(1);
   let paths = '';
   const acc = rows.map(() => 0);
   for (const s of series) {
@@ -76,14 +91,15 @@ R.chart = () => {
     paths += `<path d="${d}Z" fill="${colorOf(series, s)}" fill-opacity=".8"></path>`;
   }
   const lineD = line.length > 1 ? `<path d="M${line.map((p) => X(p.ts) + ',' + Y(p.v)).join('L')}" fill="none" stroke="#e5e7eb" stroke-width="1.5" stroke-dasharray="4 3" vector-effect="non-scaling-stroke"></path>` : '';
-  const ticks = [1, 0.75, 0.5, 0.25, 0].map((f) => fmtBps(max * f));
+
   const xl = [0, 1 / 3, 2 / 3, 1].map((f) => (span > 20 * 864e5 ? new Date(t0 + span * f).toLocaleDateString([], { day: 'numeric', month: 'short' }) : new Date(t0 + span * f).toLocaleTimeString([], { hour: '2-digit', hourCycle: 'h23', minute: '2-digit', ...(span > 864e5 ? { day: 'numeric', month: 'short' } : {}) })));
-  el.innerHTML = `<div class="yax">${ticks.map((t) => `<span>${t}</span>`).join('')}</div>
+  // labels sit at their gridline: 214 px of plot for 200 units
+  el.innerHTML = `<div class="yax${sc.log ? ' log' : ''}" title="${sc.log ? 'Logarithmic scale: each band is 10 times the one below, so short bursts and normal traffic both show' : ''}">${sc.ticks.map(([y, v]) => `<span style="top:${(y * 214 / 200).toFixed(1)}px">${fmtBps(v)}</span>`).join('')}${sc.log ? '<em>log scale</em>' : ''}</div>
     <div class="plot"><svg viewBox="0 0 800 200" preserveAspectRatio="none" role="img" aria-label="Stacked chart of traffic per client">
-      <g stroke="#1f2937" stroke-width="1">${[0, 50, 100, 150].map((y) => `<line x1="0" y1="${y}" x2="800" y2="${y}" vector-effect="non-scaling-stroke"></line>`).join('')}</g>
-      ${paths}${lineD}${cutMarks}<line id="cursor" x1="0" y1="0" x2="0" y2="200" stroke="#e5e7eb" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" visibility="hidden"></line></svg>
-      <div class="xax">${xl.map((t) => `<span>${t}</span>`).join('')}</div>${cutNote}<div class="hover" id="chartHover" hidden></div></div>`;
-  const last = rows[rows.length - 1]?.v || {};
+      <g stroke="#1f2937" stroke-width="1">${sc.ticks.map(([y]) => `<line x1="0" y1="${y.toFixed(1)}" x2="800" y2="${y.toFixed(1)}" vector-effect="non-scaling-stroke"></line>`).join('')}</g>
+      ${paths}${lineD}<line id="cursor" x1="0" y1="0" x2="0" y2="200" stroke="#e5e7eb" stroke-dasharray="3 3" vector-effect="non-scaling-stroke" visibility="hidden"></line></svg>
+      <div class="xax">${xl.map((t) => `<span>${t}</span>`).join('')}</div><div class="hover" id="chartHover" hidden></div></div>`;
+  const last = raw[raw.length - 1]?.v || {};
   $('#chartLegend').innerHTML = series.filter((s) => rows.some((r) => r.v[s])).map((s) => `<button type="button" class="chip" ${s !== 'other' ? `data-open-ip="${esc(s)}"` : ''}><span class="sq" style="background:${colorOf(series, s)}"></span>${esc(s === 'other' ? 'Other clients' : (nameOf(s) || s))} ${s !== 'other' && nameOf(s) ? `<span class="mono muted">${esc(s)}</span>` : ''} <span class="mono">${fmtBps(last[s] || 0)}</span></button>`).join('')
     + `<span class="chip" style="cursor:default"><span class="sq" style="background:none;border-top:2px dashed #e5e7eb;height:0"></span>${esc(S.chartIf)} total</span>`;
   const plot = el.querySelector('.plot');
