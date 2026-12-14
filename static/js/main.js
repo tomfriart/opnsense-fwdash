@@ -142,6 +142,7 @@ async function boot() {
       muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [],
       zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
     });
+    if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
     Object.assign(S.more, s.more || {});
     S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {};
   } catch (e) {

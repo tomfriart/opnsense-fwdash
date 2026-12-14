@@ -14,6 +14,10 @@ import (
 	_ "time/tzdata" // TZ support in the distroless image
 )
 
+// version is the release, e.g. "1.2.0", set at build time (-X main.version);
+// a build from source without it is "dev".
+var version = "dev"
+
 func env(k, def string) string {
 	if v := os.Getenv(k); v != "" {
 		return v
