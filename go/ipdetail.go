@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -118,7 +119,10 @@ func (a *App) handleIP(w http.ResponseWriter, r *http.Request) {
 	out["events"] = events
 
 	list, err := a.blocklist(ctx)
-	if err != nil {
+	switch {
+	case errors.Is(err, errNoBlocklist):
+		out["blocklistMissing"] = true // not set up: the page explains how
+	case err != nil:
 		out["blocklistError"] = err.Error()
 	}
 	in := false

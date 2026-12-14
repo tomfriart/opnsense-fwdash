@@ -168,8 +168,9 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
   must be running for a schedule to start or end.
 - A watched device counts as offline when it has left the firewall ARP table for 3 minutes.
   OPNsense keeps an idle device there for up to 20 minutes, so the alert can take that long.
-- **Block this IP** adds addresses to an alias `fwdash_blocklist`; create that alias and a
-  WAN block rule that uses it.
+- **Block this IP** adds addresses to an alias `fwdash_blocklist`. On first use, after you
+  confirm, fwdash creates that alias and a block rule at the top of WAN that uses it
+  ("fwdash: blocked addresses"). If you made the alias yourself, fwdash only changes its content.
 - DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.
 - The internet speed and the exposure view use the interface OPNsense calls WAN, whatever its
   description. The WAN status and WAN-down alert use the gateways with "WAN" in their name (the

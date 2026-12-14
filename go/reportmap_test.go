@@ -67,3 +67,20 @@ func TestMapDotsForBlocksAndThreats(t *testing.T) {
 		t.Fatal("the sign has the worst level's colour and the split in its tooltip")
 	}
 }
+
+// Australia comes as several shapes: they must become one, centred on the
+// mainland, so its hatch and dot are where the country is.
+func TestMergeShapesOnePerCountry(t *testing.T) {
+	got := mergeShapes([]countryShape{
+		{cc: "AU", name: "Australia", d: "M1,1Z", cx: 800, cy: 400, area: 5000},
+		{cc: "BE", d: "M2,2Z", cx: 1, cy: 1, area: 1},
+		{cc: "AU", name: "Ashmore and Cartier Is.", d: "M3,3Z", cx: 700, cy: 350, area: 2},
+	})
+	if len(got) != 2 || got[0].cc != "AU" {
+		t.Fatalf("got %+v", got)
+	}
+	au := got[0]
+	if au.d != "M1,1ZM3,3Z" || au.cx != 800 || au.cy != 400 || au.name != "Australia" {
+		t.Errorf("AU = %+v", au)
+	}
+}

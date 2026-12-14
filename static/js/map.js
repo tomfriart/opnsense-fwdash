@@ -15,12 +15,16 @@ export async function loadMap() {
   const P = ([lon, lat]) => [(lon + 180) / 360 * W, (84 - lat) / 142 * H];
   let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="World map of traffic and blocked countries"><defs><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.2" height="6" fill="#f43f5e"></rect></pattern></defs><g id="mapC">`;
   let hatch = '<g id="mapH">';
+  const shapes = {};
   for (const g of topo.objects.countries.geometries) {
     if (g.id === '010') continue; // Antarctica
     const cc = (iso[g.id] || [])[0];
     if (!cc) continue;
     const polys = g.type === 'Polygon' ? [g.arcs] : g.type === 'MultiPolygon' ? g.arcs : [];
-    let d = '', best = null, bestA = -1;
+    // a country can come as several shapes (Australia and its island
+    // territories): they become one path, centred on the largest part
+    const sh = shapes[cc] || (shapes[cc] = { d: '', best: null, bestA: -1 });
+    let { d, best, bestA } = sh;
     for (const poly of polys) {
       poly.forEach((ring, ri) => {
         const pts = [];
@@ -38,6 +42,9 @@ export async function loadMap() {
         if (ri === 0 && area > bestA && maxx - minx < 500) { bestA = area; best = [(minx + maxx) / 2, (miny + maxy) / 2]; }
       });
     }
+    Object.assign(sh, { d, best, bestA });
+  }
+  for (const [cc, { d, best }] of Object.entries(shapes)) {
     if (best) MAP.centers[cc] = [best[0] / W * 100, best[1] / H * 100];
     svg += `<path class="c" data-cc="${cc}" d="${d}" fill="#1e293b"></path>`;
     hatch += `<path class="h" data-cc="${cc}" d="${d}" fill="url(#hatch)" opacity="0"></path>`;

@@ -66,20 +66,22 @@ function renderIP(d, msg) {
   const bb = $('#blockBtn');
   if (bb) bb.onclick = () => {
     const remove = d.blocklisted;
+    const setup = !remove && d.blocklistMissing;
     const box = document.createElement('div');
     box.className = 'confirm';
     box.innerHTML = `<div role="alertdialog" aria-label="Confirm"><h2 style="font-size:16px">${remove ? 'Unblock' : 'Block'} ${esc(d.ip)}?</h2>
-      <p class="small" style="margin:0;color:var(--soft);line-height:1.5">${remove ? 'This removes the IP from the alias <span class="mono">fwdash_blocklist</span> on OPNsense and applies the change.' : 'This adds the IP to the alias <span class="mono">fwdash_blocklist</span> on OPNsense and applies it. Your rule that uses this alias then drops its traffic. You can undo it here or in OPNsense.'}</p>
-      <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn danger" data-ok>${remove ? 'Unblock' : 'Block IP'}</button></div></div>`;
+      <p class="small" style="margin:0;color:var(--soft);line-height:1.5">${remove ? 'This removes the IP from the alias <span class="mono">fwdash_blocklist</span> on OPNsense and applies the change.' : setup ? 'This is the first block: fwdash creates the alias <span class="mono">fwdash_blocklist</span> with this IP and a rule at the top of WAN that blocks traffic from the addresses in it, then applies both. Later blocks only change the alias. You can undo it here or in OPNsense.' : 'This adds the IP to the alias <span class="mono">fwdash_blocklist</span> on OPNsense and applies it. Your rule that uses this alias then drops its traffic. You can undo it here or in OPNsense.'}</p>
+      <div class="actions" style="justify-content:flex-end"><button type="button" class="btn" data-x>Cancel</button><button type="button" class="btn danger" data-ok>${remove ? 'Unblock' : setup ? 'Create and block' : 'Block IP'}</button></div></div>`;
     $('#drawerBody').appendChild(box);
     box.querySelector('[data-ok]').focus();
     box.querySelector('[data-x]').onclick = () => box.remove();
     box.querySelector('[data-ok]').onclick = async () => {
       box.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       try {
-        await post('/api/block', { ip: d.ip, remove });
+        await post('/api/block', { ip: d.ip, remove, setup });
         d.blocklisted = !remove;
-        renderIP(d, `<div class="status ok">${remove ? 'Removed from' : 'Added to'} alias <span class="mono">fwdash_blocklist</span> and applied on OPNsense.</div>`);
+        d.blocklistMissing = false;
+        renderIP(d, `<div class="status ok">${remove ? 'Removed from' : setup ? 'Created the alias and WAN rule; added to' : 'Added to'} alias <span class="mono">fwdash_blocklist</span> and applied on OPNsense.</div>`);
       } catch (err) {
         box.remove();
         $('#ipMsg').innerHTML = `<div class="status err">${esc(err.message)}</div>`;

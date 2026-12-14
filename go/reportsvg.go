@@ -305,6 +305,7 @@ func lonLatXY(lat, lon float64) (float64, float64) {
 type countryShape struct {
 	cc, name, d string
 	cx, cy      float64 // centre of the largest part, for the dots
+	area        float64 // size of that part
 }
 
 // shapeCenter is where a country's dot goes, in map units.
@@ -426,9 +427,9 @@ func loadShapes() {
 				d.WriteString("Z")
 			}
 		}
-		shapes = append(shapes, countryShape{cc: v[0], name: v[1], d: d.String(), cx: cx, cy: cy})
+		shapes = append(shapes, countryShape{cc: v[0], name: v[1], d: d.String(), cx: cx, cy: cy, area: bestA})
 	}
-	sort.Slice(shapes, func(i, j int) bool { return shapes[i].cc < shapes[j].cc })
+	shapes = mergeShapes(shapes)
 }
 
 // mapSVG colours countries by value (log scale) and hatches blocked ones.
@@ -515,4 +516,30 @@ func (a *App) mapSVG(m *GeoMap) string {
 	}
 	b.WriteString(`</svg>`)
 	return b.String()
+}
+
+// mergeShapes makes one shape per country: Australia, for one, also comes
+// as its island territories. The centre is that of the largest part, so a
+// country's dot does not land on a small island.
+func mergeShapes(in []countryShape) []countryShape {
+	at := map[string]int{}
+	var out []countryShape
+	for _, s := range in {
+		i, ok := at[s.cc]
+		if !ok {
+			at[s.cc] = len(out)
+			out = append(out, s)
+			continue
+		}
+		o := &out[i]
+		o.d += s.d
+		if s.area > o.area {
+			o.cx, o.cy, o.area = s.cx, s.cy, s.area
+			if s.name != "" {
+				o.name = s.name
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].cc < out[j].cc })
+	return out
 }
