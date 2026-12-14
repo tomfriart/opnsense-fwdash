@@ -16,6 +16,7 @@ R.devices = () => {
     return (x.ip in paused ? '<span class="new paused">PAUSED</span>'
       : x.ip in sched ? `<span class="new paused" title="Paused by a schedule until ${esc(hm(sched[x.ip]))}">SCHEDULED</span>` : '')
       + (dev && watch[dev.mac] ? `<span class="watched" title="Watched: you get a notification when it goes offline or comes back">${BELL_ON}</span>` : '')
+      + ((S.dnsServers || {})[x.ip] ? '<span class="new dnssrv" title="An AdGuard Home server from the fwdash settings: it asks the internet for DNS on behalf of your devices.">DNS SERVER</span>' : '')
       + (ownDNS.has(x.ip) ? '<span class="new dnsown" title="Asks an outside DNS server directly, past your firewall’s DNS. Open the device for details.">OWN DNS</span>' : '');
   };
   $('#devBody').innerHTML = d.length ? d.map((x) => `<tr data-open-ip="${esc(x.ip)}">

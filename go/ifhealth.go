@@ -160,6 +160,7 @@ func (a *App) pollIfHealth(ctx context.Context) error {
 		a.mu.RUnlock()
 	}
 temps:
+	a.knownDNS(subnets) // nil without Kea: the AdGuard servers still count
 	var tl []Temp
 	if a.opn.Get(ctx, "/api/diagnostics/system/system_temperature", &temps) == nil {
 		var raw []struct {
@@ -175,7 +176,7 @@ temps:
 				if name == "" {
 					name = t.Device
 				}
-				tl = append(tl, Temp{Name: name + " " + strings.TrimPrefix(t.Device, "hw.acpi.thermal."), C: c})
+				tl = append(tl, Temp{Name: name + " " + strings.TrimSuffix(strings.TrimPrefix(t.Device, "hw.acpi.thermal."), ".temperature"), C: c})
 			}
 		}
 	}

@@ -60,7 +60,7 @@ func (a *App) pollTop(ctx context.Context, dt float64) error {
 		dt = 60
 	}
 	now := time.Now().UnixMilli()
-	sample := ClientSample{TS: now, Down: map[string]int64{}, Up: map[string]int64{}}
+	sample := ClientSample{TS: now, Down: map[string]int64{}, Up: map[string]int64{}, NetDown: map[string]int64{}, NetUp: map[string]int64{}}
 	cbps := map[string]int64{}
 	a.mu.Lock()
 	for i := range talkers {
@@ -72,6 +72,8 @@ func (a *App) pollTop(ctx context.Context, dt float64) error {
 		a.clientMin[t.IP] = [2]int64{m[0] + int64(float64(t.Down)*dt/8), m[1] + int64(float64(t.Up)*dt/8)}
 		// data use counts internet traffic only, not backups to the NAS
 		share := internetShare(*t)
+		sample.NetDown[t.IP] += int64(float64(t.Down) * share)
+		sample.NetUp[t.IP] += int64(float64(t.Up) * share)
 		n := a.clientNet[t.IP]
 		a.clientNet[t.IP] = [2]int64{n[0] + int64(float64(t.Down)*share*dt/8), n[1] + int64(float64(t.Up)*share*dt/8)}
 		for j := range t.Peers {

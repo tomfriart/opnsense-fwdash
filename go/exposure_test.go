@@ -54,3 +54,12 @@ func TestRulePacketsFilledLater(t *testing.T) {
 		t.Fatal("a change reported for the same counts")
 	}
 }
+
+// A LAN device blocked on its way out is not "from" the remote's country.
+func TestSourceCountry(t *testing.T) {
+	for ip, want := range map[string]string{"192.168.1.248": "LAN", "fe80::1": "LAN", "194.180.49.138": "DE", "junk": "DE"} {
+		if got := sourceCC(ip, "DE"); got != want {
+			t.Errorf("sourceCC(%s) = %s, want %s", ip, got, want)
+		}
+	}
+}

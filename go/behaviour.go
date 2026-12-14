@@ -114,7 +114,7 @@ func (a *App) pollStates(ctx context.Context) error {
 		if src == nil || dst == nil || !isPrivate(src) || isPrivate(dst) || fw[c.Src] {
 			continue // only LAN devices talking to the internet
 		}
-		if c.Dport == "53" || c.Dport == "853" || (c.Dport == "443" && resolverName(c.Dst) != "") {
+		if (c.Dport == "53" || c.Dport == "853" || (c.Dport == "443" && resolverName(c.Dst) != "")) && !a.dnsExpected(c.Src, c.Dst) {
 			k := [3]string{c.Src, c.Dst, c.Dport}
 			bypass[k] = bypass[k] || (c.NatAddr != "" && fw[c.NatAddr])
 		}
@@ -241,6 +241,9 @@ func (a *App) dnsBypassList(ip string) []DNSBypass {
 	for rows.Next() {
 		var d DNSBypass
 		rows.Scan(&d.IP, &d.Resolver, &d.Port, &d.First, &d.Last, &d.N, &d.Redirected)
+		if a.dnsExpected(d.IP, d.Resolver) {
+			continue // a DNS server, or the resolver DHCP hands out
+		}
 		d.Name = resolverName(d.Resolver)
 		if d.Name == "" {
 			d.Name = a.geo.Lookup(d.Resolver).Org

@@ -19,7 +19,7 @@ R.month = () => {
   $('#monthTitle').textContent = 'Data use · ' + label;
   $('#monthNext').disabled = isNow;
   const tot = d.rows.reduce((a, r) => a + r.down + r.up, 0);
-  $('#monthSum').textContent = `${fmtBytes(tot)} in total across ${d.rows.length} devices${d.since ? ' · counted since ' + new Date(d.since).toLocaleDateString() : ''}. Limits apply to download + upload and reset on the 1st.`;
+  $('#monthSum').textContent = `${fmtBytes(tot)} in total across ${d.rows.length} devices${d.since ? ' · counted since ' + new Date(d.since).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' }) : ''}. Limits apply to download + upload and reset on the 1st.`;
   const limits = S.more.limits || {};
   $('#monthBody').innerHTML = d.rows.length ? d.rows.map((r) => {
     const t = r.down + r.up, lim = limits[r.ip] || 0, pct = lim ? t / (lim * 1e9) * 100 : 0;

@@ -4,25 +4,28 @@ import { $, esc, PALETTE, OTHER, fmtBps, hms, hm, niceMax, api } from './util.js
 import { S, R, mark, live, nameOf, rangeLabel } from './state.js';
 function chartData() {
   const ser = live() ? S.clientSer : (S.hist?.clientSer || []);
-  const key = S.dir;
+  // on WAN only what went to or came from the internet; old samples without it use the total
+  const net = S.chartIf === 'WAN';
+  const val = (s) => (net && s[S.dir === 'down' ? 'netDown' : 'netUp']) || s[S.dir] || {};
   const ifIPs = S.chartIf && S.chartIf !== 'WAN' ? new Set(S.talkers.filter((t) => t.iface === S.chartIf).map((t) => t.ip)) : null;
   const tot = {};
-  for (const s of ser) for (const ip in s[key]) if (!ifIPs || ifIPs.has(ip)) tot[ip] = (tot[ip] || 0) + s[key][ip];
+  for (const s of ser) { const m = val(s); for (const ip in m) if (!ifIPs || ifIPs.has(ip)) tot[ip] = (tot[ip] || 0) + m[ip]; }
   const top = Object.keys(tot).filter((ip) => ip !== 'other').sort((a, b) => tot[b] - tot[a]).slice(0, 6);
   const series = [...top, 'other'];
   const rows = ser.map((s) => {
     const v = {};
     let other = 0;
-    for (const ip in s[key]) {
+    const m = val(s);
+    for (const ip in m) {
       if (ifIPs && !ifIPs.has(ip)) continue;
-      if (top.includes(ip)) v[ip] = s[key][ip]; else other += s[key][ip];
+      if (top.includes(ip)) v[ip] = m[ip]; else other += m[ip];
     }
     v.other = other;
     return { ts: s.ts, v };
   });
   // interface total line
   const tr = live() ? (S.traffic[S.chartIf] || []) : (S.hist?.traffic?.[S.chartIf] || []);
-  const lineKey = S.chartIf === 'WAN' ? (key === 'down' ? 'in' : 'out') : (key === 'down' ? 'out' : 'in');
+  const lineKey = S.chartIf === 'WAN' ? (S.dir === 'down' ? 'in' : 'out') : (S.dir === 'down' ? 'out' : 'in');
   const line = tr.map((x) => ({ ts: x.ts, v: x[lineKey] }));
   return { series, rows, line };
 }

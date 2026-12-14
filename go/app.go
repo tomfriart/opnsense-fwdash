@@ -30,6 +30,9 @@ type ClientSample struct {
 	TS   int64            `json:"ts"`
 	Down map[string]int64 `json:"down"`
 	Up   map[string]int64 `json:"up"`
+	// the part to and from the internet (the WAN view of the chart)
+	NetDown map[string]int64 `json:"netDown,omitempty"`
+	NetUp   map[string]int64 `json:"netUp,omitempty"`
 }
 
 type Health struct {
@@ -75,6 +78,8 @@ type App struct {
 	alerts      []Alert
 	sevCache    map[int][2]string
 	secBlock    [60]int64
+	minBlocks   int64 // blocks in the current minute, for the usual rate
+	startMin    int64 // the minute fwdash started: only partly seen
 	secPass     [60]int64
 	secStamp    [60]int64
 	traffic     map[string][]TrafficSample
@@ -100,8 +105,10 @@ type App struct {
 	minuteTS    int64
 	hosts       *hostCache
 	domains     *domainMap
-	beh         *behaviour  // connection habits per device (behaviour.go)
-	ags         []*agServer // AdGuard Home servers, optional, up to three (adguard.go)
+	beh         *behaviour      // connection habits per device (behaviour.go)
+	ags         []*agServer     // AdGuard Home servers, optional, up to three (adguard.go)
+	dnsServers  map[string]bool // AdGuard servers in the settings: they ask upstream DNS themselves (dnsknown.go)
+	subnetDNS   []subnetDNS     // per subnet, the resolvers DHCP hands out
 	crowdsec    CrowdSec
 	zen         Zenarmor
 	watch       watchState
@@ -136,6 +143,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 		clientMin: map[string][2]int64{}, clientNet: map[string][2]int64{}, countryBps: map[string]int64{},
 		devices: map[string]Device{}, names: map[string]string{}, rdns: map[string]string{}, rdnsTried: map[string]int64{}, custom: map[string]string{}, present: map[string]bool{}, streams: map[string]bool{},
 		minuteTS: time.Now().Truncate(time.Minute).UnixMilli(),
+		startMin: time.Now().Truncate(time.Minute).UnixMilli(),
 		hosts:    newHostCache(), domains: newDomainMap(), muted: map[int]string{}, gwMin: map[string]*gwAcc{}, peerMin: map[string]*peerAcc{},
 		clientCC: map[string]map[string]bool{}, clientSince: map[string]int64{},
 		selfAudit: SelfAudit{Vulns: []SelfVuln{}}, selfHTTP: &http.Client{Timeout: time.Minute}, selfAPI: osvAPI,
@@ -226,6 +234,7 @@ func (a *App) startExtras(ctx context.Context) {
 
 func (a *App) startMore(ctx context.Context) {
 	a.loadMore()
+	a.knownDNS(nil) // before the first scan of the state table
 	go a.every(ctx, "exposure", 5*time.Minute, a.pollExposure)
 	go a.every(ctx, "logins", time.Minute, a.pollLogins)
 	go a.every(ctx, "certificates", time.Hour, a.pollCerts)

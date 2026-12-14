@@ -78,6 +78,14 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema); err != nil {
 		return nil, err
 	}
+	// per device and minute, the part that went to the internet (older rows: NULL)
+	for _, t := range []string{"clients", "clients_h"} {
+		for _, c := range []string{"ndown", "nup"} {
+			if err := addColumn(db, t, c, "INTEGER"); err != nil {
+				return nil, err
+			}
+		}
+	}
 	s := &Store{db: db, fwCh: make(chan FwEvent, 20000), retention: retention}
 	s.backfillDaily()
 	s.notifKeep.Store(7)
@@ -189,7 +197,8 @@ func (s *Store) AddMinute(ts int64, traffic, clients, internet map[string][2]int
 	}
 	day := time.UnixMilli(ts).Format("2006-01-02")
 	for k, v := range clients {
-		tx.Exec(`INSERT INTO clients VALUES(?,?,?,?)`, ts, k, v[0], v[1])
+		n := internet[k]
+		tx.Exec(`INSERT INTO clients(ts, ip, down, up, ndown, nup) VALUES(?,?,?,?,?,?)`, ts, k, v[0], v[1], n[0], n[1])
 	}
 	for k, v := range internet {
 		tx.Exec(`INSERT INTO client_daily VALUES(?,?,?,?) ON CONFLICT(day, ip) DO UPDATE SET down=down+excluded.down, up=up+excluded.up`, day, k, v[0], v[1])
@@ -381,4 +390,22 @@ func (s *Store) RecentlyNotified(kind, title, body string, since int64) bool {
 	var n int
 	s.db.QueryRow(`SELECT COUNT(*) FROM notifications WHERE kind=? AND title=? AND body=? AND ts>=?`, kind, title, body, since).Scan(&n)
 	return n > 0
+}
+
+// addColumn adds a column unless the table has it already.
+func addColumn(db *sql.DB, table, col, typ string) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info(?)`, table)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var n string
+		if rows.Scan(&n) == nil && n == col {
+			rows.Close()
+			return nil
+		}
+	}
+	rows.Close()
+	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + typ)
+	return err
 }

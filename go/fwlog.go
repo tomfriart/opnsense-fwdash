@@ -53,6 +53,7 @@ func (a *App) onFw(b []byte) {
 	}
 	if ev.Action == "block" {
 		a.secBlock[i]++
+		a.minBlocks++
 		if ev.CC != "LAN" && ev.CC != "" {
 			a.countries[len(a.countries)-1].blocks[ev.CC]++
 		}

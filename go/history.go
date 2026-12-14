@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"log"
+	"net"
 	"net/http"
 	"sort"
 	"time"
@@ -54,7 +55,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		"ccBytes":   `SELECT cc, SUM(bytes) FROM countries WHERE ts>=? GROUP BY cc`,
 		"traffic":   `SELECT (ts/?)*? t, iface, SUM(bin), SUM(bout) FROM traffic WHERE ts>=? GROUP BY t, iface ORDER BY t`,
 		"cliTop":    `SELECT ip FROM clients WHERE ts>=? GROUP BY ip ORDER BY SUM(down+up) DESC LIMIT 8`,
-		"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up) FROM clients WHERE ts>=? GROUP BY t, ip`,
+		"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up), SUM(COALESCE(ndown, down)), SUM(COALESCE(nup, up)) FROM clients WHERE ts>=? GROUP BY t, ip`,
 	}
 	daySince := since
 	if long {
@@ -70,7 +71,7 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 			"ccBytes":   `SELECT cc, SUM(bytes) FROM countries_h WHERE ts>=? GROUP BY cc`,
 			"traffic":   `SELECT (ts/?)*? t, iface, SUM(bin), SUM(bout) FROM traffic_h WHERE ts>=? GROUP BY t, iface ORDER BY t`,
 			"cliTop":    `SELECT ip FROM clients_h WHERE ts>=? GROUP BY ip ORDER BY SUM(down+up) DESC LIMIT 8`,
-			"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up) FROM clients_h WHERE ts>=? GROUP BY t, ip`,
+			"cliSer":    `SELECT (ts/?)*? t, ip, SUM(down), SUM(up), SUM(COALESCE(ndown, down)), SUM(COALESCE(nup, up)) FROM clients_h WHERE ts>=? GROUP BY t, ip`,
 		}
 	}
 
@@ -96,7 +97,11 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		}
 		return items
 	}
-	out["topSources"] = top(Q["topSrc"], daySince)
+	srcs := top(Q["topSrc"], daySince)
+	for i := range srcs {
+		srcs[i].Sub = sourceCC(srcs[i].Label, srcs[i].Sub) // the stored country is the remote side's
+	}
+	out["topSources"] = srcs
 	out["topPorts"] = top(Q["topPorts"], daySince)
 	out["topRules"] = top(Q["topRules"], since)
 
@@ -169,19 +174,21 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 	series := map[int64]*ClientSample{}
 	if rows, err := db.QueryContext(ctx, Q["cliSer"], bms, bms, since); err == nil {
 		for rows.Next() {
-			var t, d, u int64
+			var t, d, u, nd, nu int64
 			var ip string
-			rows.Scan(&t, &ip, &d, &u)
+			rows.Scan(&t, &ip, &d, &u, &nd, &nu)
 			if !isTop[ip] {
 				ip = "other"
 			}
 			s := series[t]
 			if s == nil {
-				s = &ClientSample{TS: t, Down: map[string]int64{}, Up: map[string]int64{}}
+				s = &ClientSample{TS: t, Down: map[string]int64{}, Up: map[string]int64{}, NetDown: map[string]int64{}, NetUp: map[string]int64{}}
 				series[t] = s
 			}
 			s.Down[ip] += d * 8 / bucket
 			s.Up[ip] += u * 8 / bucket
+			s.NetDown[ip] += nd * 8 / bucket
+			s.NetUp[ip] += nu * 8 / bucket
 		}
 		rows.Close()
 	}
@@ -230,4 +237,13 @@ func (a *App) queryAlerts(ctx context.Context, where string, args ...any) []Aler
 		out[i], out[j] = out[j], out[i]
 	}
 	return out
+}
+
+// sourceCC is the country to show for a blocked source: the stored one is
+// the remote side's, so a LAN device blocked on its way out shows "LAN".
+func sourceCC(ip, cc string) string {
+	if p := net.ParseIP(ip); p != nil && isPrivate(p) {
+		return "LAN"
+	}
+	return cc
 }

@@ -69,7 +69,7 @@ R.kpis = () => {
   const tile = (l, v, s, color, cls = '') => `<div class="kpi"><div class="l">${l}</div><div class="v${cls}"${color ? ` style="color:${color}"` : ''}>${v}</div><div class="s">${s}</div></div>`;
   const b = S.blocked || {};
   const bc = b.mode === 'allow' ? `<span style="font-size:20px">All except ${esc((b.countries || []).join(', '))}</span>` : (b.countries || []).length;
-  const bs = b.mode ? `${b.mode === 'allow' ? 'allow-list' : 'block-list'} · ${num(b.hits)} packets blocked` : 'no GeoIP block rule found';
+  const bs = b.mode ? `${b.mode === 'allow' ? 'allow-list' : 'block-list'} · <span title="OPNsense's counter for the GeoIP alias: it starts again when the alias is reloaded">${num(b.hits)} packets blocked since the list was loaded</span>` : 'no GeoIP block rule found';
   let html;
   if (live()) {
     const k = S.kpi || {};

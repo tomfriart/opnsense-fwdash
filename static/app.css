@@ -422,3 +422,4 @@ table.mt .spark{width:90px;height:18px;vertical-align:middle;margin-left:6px}
   table.log td.rule{min-width:0;max-width:none;font-size:12px}
   table.log td.empty{grid-column:1/-1;white-space:normal}
 }
+.new.dnssrv{background:#0c4a6e;color:#7dd3fc}

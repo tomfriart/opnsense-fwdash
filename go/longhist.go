@@ -83,7 +83,7 @@ func (s *Store) rollup(now time.Time) {
 		{`DELETE FROM fw_h WHERE ts>=?`, `INSERT INTO fw_h SELECT (ts/3600000)*3600000 h, action, cc, rule, COUNT(*) FROM fw WHERE ts>=? GROUP BY h, action, cc, rule`},
 		{`DELETE FROM alerts_h WHERE ts>=?`, `INSERT INTO alerts_h SELECT (ts/3600000)*3600000 h, sid, sev, COUNT(*) FROM alerts WHERE ts>=? GROUP BY h, sid, sev`},
 		{`DELETE FROM traffic_h WHERE ts>=?`, `INSERT INTO traffic_h SELECT (ts/3600000)*3600000 h, iface, SUM(bin), SUM(bout) FROM traffic WHERE ts>=? GROUP BY h, iface`},
-		{`DELETE FROM clients_h WHERE ts>=?`, `INSERT INTO clients_h SELECT (ts/3600000)*3600000 h, ip, SUM(down), SUM(up) FROM clients WHERE ts>=? GROUP BY h, ip`},
+		{`DELETE FROM clients_h WHERE ts>=?`, `INSERT INTO clients_h(ts, ip, down, up, ndown, nup) SELECT (ts/3600000)*3600000 h, ip, SUM(down), SUM(up), SUM(ndown), SUM(nup) FROM clients WHERE ts>=? GROUP BY h, ip`},
 		{`DELETE FROM countries_h WHERE ts>=?`, `INSERT INTO countries_h SELECT (ts/3600000)*3600000 h, cc, SUM(bytes) FROM countries WHERE ts>=? GROUP BY h, cc`},
 	}
 	for _, st := range steps {

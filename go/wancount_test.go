@@ -1,7 +1,10 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"testing"
+	"time"
 )
 
 // A physical port counts the frames of the VLANs on it. With WAN as the
@@ -79,5 +82,36 @@ func TestOnWANByKey(t *testing.T) {
 		if onWAN(in) != want {
 			t.Errorf("onWAN(%q) = %v", in, !want)
 		}
+	}
+}
+
+// The client chart on WAN stacks internet traffic only: each minute keeps
+// it next to the total, and older rows without it fall back to the total.
+func TestClientInternetShareStoredAndRead(t *testing.T) {
+	a, _ := seedReportData(t)
+	now := time.Now().Truncate(time.Minute).UnixMilli()
+	a.st.AddMinute(now, nil, map[string][2]int64{"192.168.1.20": {6000, 600}}, map[string][2]int64{"192.168.1.20": {1500, 300}}, nil)
+	var d, nd int64
+	a.st.db.QueryRow(`SELECT down, ndown FROM clients WHERE ip='192.168.1.20'`).Scan(&d, &nd)
+	if d != 6000 || nd != 1500 {
+		t.Fatalf("stored down %d, internet %d", d, nd)
+	}
+	rec := httptest.NewRecorder()
+	a.handleHistory(rec, httptest.NewRequest("GET", "/api/history?range=1h", nil))
+	var h struct {
+		ClientSer []ClientSample `json:"clientSer"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &h)
+	var found, old bool
+	for _, s := range h.ClientSer {
+		if v, ok := s.NetDown["192.168.1.20"]; ok && v == 1500*8/60 {
+			found = true
+		}
+		if s.NetDown["192.168.1.10"] > 0 && s.NetDown["192.168.1.10"] == s.Down["192.168.1.10"] {
+			old = true // seeded rows have no internet figure: the total is used
+		}
+	}
+	if !found || !old {
+		t.Fatalf("internet series missing (found %v, fallback %v)", found, old)
 	}
 }

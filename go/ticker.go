@@ -91,14 +91,16 @@ func (a *App) minuteRollup() {
 	if len(a.countries) > countryMins+1 {
 		a.countries = a.countries[len(a.countries)-countryMins-1:]
 	}
-	var blocks int64
-	for _, n := range cur.blocks {
-		blocks += n
-	}
+	// every block counts, as in "Blocks / min" (cur.blocks has only those with a country)
+	blocks := a.minBlocks
+	a.minBlocks = 0
 	prevAvg := a.blockAvg
-	if a.blockAvg == 0 {
+	partial := ts == a.startMin // fwdash started during that minute
+	switch {
+	case partial:
+	case a.blockAvg == 0:
 		a.blockAvg = float64(blocks)
-	} else {
+	default:
 		a.blockAvg = a.blockAvg*0.95 + float64(blocks)*0.05
 	}
 	a.mu.Unlock()
@@ -106,7 +108,9 @@ func (a *App) minuteRollup() {
 	a.flushExtras(ts)
 	geo := a.geoSnapshot()
 	a.hub.Send("geo", geo)
-	a.checkBlockSpike(blocks, prevAvg)
+	if !partial {
+		a.checkBlockSpike(blocks, prevAvg)
+	}
 }
 
 type CountryStat struct {
@@ -191,6 +195,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"fwIPs":      a.fwIPs,
 		"dnsClients": a.domains.usingUnbound(),
 		"dnsBypass":  bypass,
+		"dnsServers": a.dnsServers,
 	})
 }
 

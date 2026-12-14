@@ -139,7 +139,7 @@ async function boot() {
       clientSer: s.clientSer || [], geo: s.geo || [], blocked: s.blocked || {}, health: s.health || {}, wg: s.wg || [],
       devices: s.devices || [], names: s.names || {}, streams: s.streams || {}, lastData: Date.now(),
       crowdsec: s.crowdsec || {}, rules: s.rules || [], firmware: s.firmware || {}, audit: s.audit || {}, selfAudit: s.selfAudit || {}, configs: s.configs || [],
-      muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [],
+      muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [], dnsServers: s.dnsServers || {},
       zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
     });
     if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
