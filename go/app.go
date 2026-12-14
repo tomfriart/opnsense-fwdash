@@ -62,10 +62,11 @@ type App struct {
 	notif     *Notifier
 
 	mu          sync.RWMutex
-	ifnames     map[string]string // device -> description (vlan0.20 -> WAN)
-	ifnets      []ifNet           // the firewall's own subnets, per interface
-	ifkeys      map[string]string // config key -> description (wan -> WAN)
-	fwIPs       map[string]bool   // the firewall's own addresses
+	ifnames     map[string]string   // device -> description (vlan0.20 -> WAN)
+	ifnets      []ifNet             // the firewall's own subnets, per interface
+	ifkeys      map[string]string   // config key -> description (wan -> WAN)
+	vlanKids    map[string][]string // interface key -> keys of the VLANs on its port
+	fwIPs       map[string]bool     // the firewall's own addresses
 	fw          []FwEvent
 	pendingFw   []FwEvent
 	digests     map[string]bool
@@ -81,7 +82,8 @@ type App struct {
 	talkers     []Talker
 	clientSer   []ClientSample
 	clientMin   map[string][2]int64
-	countries   []countryMinute // last countryMins minutes, newest last
+	clientNet   map[string][2]int64 // the internet part of clientMin: monthly data use
+	countries   []countryMinute     // last countryMins minutes, newest last
 	countryBps  map[string]int64
 	blocked     Blocked
 	health      Health
@@ -130,7 +132,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 		ifnames: map[string]string{}, ifkeys: map[string]string{}, fwIPs: map[string]bool{},
 		digests: map[string]bool{}, sevCache: map[int][2]string{}, fwKick: make(chan struct{}, 1),
 		traffic: map[string][]TrafficSample{}, trafMin: map[string][2]int64{},
-		clientMin: map[string][2]int64{}, countryBps: map[string]int64{},
+		clientMin: map[string][2]int64{}, clientNet: map[string][2]int64{}, countryBps: map[string]int64{},
 		devices: map[string]Device{}, names: map[string]string{}, rdns: map[string]string{}, rdnsTried: map[string]int64{}, custom: map[string]string{}, present: map[string]bool{}, streams: map[string]bool{},
 		minuteTS: time.Now().Truncate(time.Minute).UnixMilli(),
 		hosts:    newHostCache(), domains: newDomainMap(), muted: map[int]string{}, gwMin: map[string]*gwAcc{}, peerMin: map[string]*peerAcc{},

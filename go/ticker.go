@@ -84,8 +84,8 @@ func (a *App) minuteRollup() {
 	}
 	ts := a.minuteTS
 	a.minuteTS = m
-	traf, clients := a.trafMin, a.clientMin
-	a.trafMin, a.clientMin = map[string][2]int64{}, map[string][2]int64{}
+	traf, clients, inet := a.trafMin, a.clientMin, a.clientNet
+	a.trafMin, a.clientMin, a.clientNet = map[string][2]int64{}, map[string][2]int64{}, map[string][2]int64{}
 	cur := a.countries[len(a.countries)-1]
 	a.countries = append(a.countries, countryMinute{ts: m, bytes: map[string]int64{}, blocks: map[string]int64{}})
 	if len(a.countries) > countryMins+1 {
@@ -102,7 +102,7 @@ func (a *App) minuteRollup() {
 		a.blockAvg = a.blockAvg*0.95 + float64(blocks)*0.05
 	}
 	a.mu.Unlock()
-	a.st.AddMinute(ts, traf, clients, cur.bytes)
+	a.st.AddMinute(ts, traf, clients, inet, cur.bytes)
 	a.flushExtras(ts)
 	geo := a.geoSnapshot()
 	a.hub.Send("geo", geo)

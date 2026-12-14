@@ -70,6 +70,10 @@ func (a *App) pollTop(ctx context.Context, dt float64) error {
 		sample.Up[t.IP] += t.Up
 		m := a.clientMin[t.IP]
 		a.clientMin[t.IP] = [2]int64{m[0] + int64(float64(t.Down)*dt/8), m[1] + int64(float64(t.Up)*dt/8)}
+		// data use counts internet traffic only, not backups to the NAS
+		share := internetShare(*t)
+		n := a.clientNet[t.IP]
+		a.clientNet[t.IP] = [2]int64{n[0] + int64(float64(t.Down)*share*dt/8), n[1] + int64(float64(t.Up)*share*dt/8)}
 		for j := range t.Peers {
 			p := &t.Peers[j]
 			if ip := net.ParseIP(p.Addr); ip != nil && !isPrivate(ip) {

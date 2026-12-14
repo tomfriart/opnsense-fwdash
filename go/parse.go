@@ -377,7 +377,7 @@ func ParseTop(b []byte, ifdescr map[string]string, skip map[string]bool) ([]Talk
 				continue // the firewall's own addresses
 			}
 			ip := net.ParseIP(rec.Address)
-			if ip == nil || !isPrivate(ip) {
+			if ip == nil || !isPrivate(ip) || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
 				continue
 			}
 			// rate_bits_in is traffic arriving at the host (download), verified with a
@@ -395,6 +395,22 @@ func ParseTop(b []byte, ifdescr map[string]string, skip map[string]bool) ([]Talk
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Down+out[i].Up > out[j].Down+out[j].Up })
 	return out, nil
+}
+
+// internetShare is the part of a host's traffic that goes to internet
+// addresses, from the rates per peer; with no peers known, all of it.
+func internetShare(t Talker) float64 {
+	var all, pub int64
+	for _, p := range t.Peers {
+		all += p.Bps
+		if ip := net.ParseIP(p.Addr); ip != nil && !isPrivate(ip) && !ip.IsMulticast() {
+			pub += p.Bps
+		}
+	}
+	if all <= 0 {
+		return 1
+	}
+	return float64(pub) / float64(all)
 }
 
 // ---------- WireGuard ----------

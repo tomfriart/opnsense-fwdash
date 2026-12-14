@@ -24,7 +24,7 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
   click a country to allow or block it. In the 1 h / 24 h / 7 d views a red dot per country shows the
   number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
   approximate city location (live blocks too). Hover a country or dot for details; the text updates live
-- **Traffic per device** (download / upload), top talkers and a live "who talks to whom" flow chart
+- **Traffic per device** (download / upload, local traffic included), top talkers and a live "who talks to whom" flow chart
 - **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
   (close one with a click), **pause internet** per device, now or on a weekly **schedule**
   (e.g. no internet 21:00–07:00 on school nights), and **watched devices** that notify you
@@ -53,7 +53,8 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **DNS per device** (from up to three AdGuard Home servers, or the Unbound query log): the domains each device looks up,
   devices that skip your DNS (their own DNS server or encrypted DNS), and devices that suddenly
   use a network or service they never used before
-- **Monthly data use** per device with optional limits
+- **Monthly data use** per device with optional limits. It counts internet traffic only, so a
+  backup to your NAS does not use up a device's limit
 - **Notifications** to ntfy, Telegram or Discord, with quiet hours, a weekly summary and your own
   alert rules. Each alert can be turned on or off: high-severity threats, new devices, a device
   talking to a new country or using a new service, DNS bypass, a device over a bandwidth limit,
@@ -142,17 +143,19 @@ Open `http://<docker-host>:8084`.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPNSENSE_URL` | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan` |
+| `OPNSENSE_URL` | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan`. Without `http(s)://` fwdash uses HTTPS. `OPNSENSE_HOST` is accepted as an older name for the same setting |
 | `OPNSENSE_KEY` / `OPNSENSE_SECRET` | (required) | API key and secret |
-| `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate |
-| `RETENTION_DAYS` | `7` | full detail kept for log, alerts and traffic. Hourly totals (30 d and 1 y views) are kept 400 days, monthly totals 13 months |
-| `ADGUARD_URL` | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`: per-device domains and "new today" |
+| `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate (OPNsense's own certificate usually is). It also applies to the AdGuard Home servers |
+| `RETENTION_DAYS` | `7` | full detail kept for log, alerts and traffic. Hourly totals (30 d and 1 y views) are kept 400 days, monthly totals 13 months. `0` or an invalid value means `7` |
+| `ADGUARD_URL` | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`: per-device domains and "new today". Empty: fwdash reads the Unbound query log of OPNsense instead (if Unbound's query logging is on) |
 | `ADGUARD_USER` / `ADGUARD_PASSWORD` | (empty) | the AdGuard Home login |
 | `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD`, for devices that use a second DNS server. Each is optional and read on its own; a query one server passes on to another is counted once, for the device that asked |
-| `TZ` | UTC | time zone for quiet hours and reports |
-| `HTTP_PORT` | `8080` | port inside the container |
-| `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
+| `TZ` | UTC | time zone, e.g. `Europe/Brussels`: for quiet hours, schedules, day and month totals and reports |
+| `HTTP_PORT` | `8080` | port inside the container. Change the left side of `ports:` in `docker-compose.yml` to use another port on the host |
+| `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated, e.g. `fwdash.home.lan`. IP addresses and `localhost` always work. Any other name gets an error page: this stops a web page from reaching fwdash through a DNS name it controls (DNS rebinding) |
 | `SELF_VULN_CHECK` | `true` | `false` stops fwdash from checking itself at OSV.dev |
+| `DATA_DIR` | `/data` | folder inside the container for the database, configuration backups and the GeoIP files. Mount a volume there |
+| `STATIC_DIR` | `/static` | folder inside the container with the web page. Only for development: mount `./static` there to try changes without a rebuild |
 | `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel (a VPS that forwards to you). Other devices could put any address in that header, so it is not trusted from them |
 
 Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
@@ -168,7 +171,13 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - **Block this IP** adds addresses to an alias `fwdash_blocklist`; create that alias and a
   WAN block rule that uses it.
 - DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.
-- The internet speed, WAN-down alert and exposure view look for an interface / gateway named "WAN".
+- The internet speed and the exposure view use the interface OPNsense calls WAN, whatever its
+  description. The WAN status and WAN-down alert use the gateways with "WAN" in their name (the
+  defaults are `WAN_DHCP`, `WAN_PPPOE` and so on). With more than one internet connection only that
+  first WAN is counted.
+- A network port's counters include the VLANs on it. fwdash takes the traffic of the VLAN
+  interfaces you assigned off their port, so a VLAN on the WAN port is not counted as internet
+  traffic. VLANs that are not assigned to an interface cannot be measured and stay included.
 - The security audit is the one in OPNsense under System > Firmware > Run an audit > Security.
   A package marked "update → version" gets that newer version from the pending OPNsense update;
   that usually fixes the advisory, but the audit itself does not say so. Run the audit again after

@@ -177,7 +177,9 @@ func (s *Store) AddAlert(a Alert) bool {
 	return n > 0
 }
 
-func (s *Store) AddMinute(ts int64, traffic map[string][2]int64, clients map[string][2]int64, countries map[string]int64) {
+// AddMinute stores a minute: traffic per interface, per device (all of it),
+// per device to the internet (data use) and per country.
+func (s *Store) AddMinute(ts int64, traffic, clients, internet map[string][2]int64, countries map[string]int64) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return
@@ -188,6 +190,8 @@ func (s *Store) AddMinute(ts int64, traffic map[string][2]int64, clients map[str
 	day := time.UnixMilli(ts).Format("2006-01-02")
 	for k, v := range clients {
 		tx.Exec(`INSERT INTO clients VALUES(?,?,?,?)`, ts, k, v[0], v[1])
+	}
+	for k, v := range internet {
 		tx.Exec(`INSERT INTO client_daily VALUES(?,?,?,?) ON CONFLICT(day, ip) DO UPDATE SET down=down+excluded.down, up=up+excluded.up`, day, k, v[0], v[1])
 	}
 	for k, v := range countries {

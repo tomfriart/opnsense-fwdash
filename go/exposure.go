@@ -95,7 +95,7 @@ func (a *App) pollExposure(ctx context.Context) error {
 		}
 		for _, x := range r.Rows {
 			ifc := s(x, "%interface")
-			if s(x, "action") != "pass" || s(x, "direction") == "out" || !strings.Contains(strings.ToUpper(ifc), "WAN") {
+			if s(x, "action") != "pass" || s(x, "direction") == "out" || !onWAN(s(x, "interface")) {
 				continue
 			}
 			src := s(x, "source_net")
@@ -159,4 +159,15 @@ func (a *App) pollExposure(ctx context.Context) error {
 	a.mu.Unlock()
 	a.sendMore("exposure")
 	return nil
+}
+
+// onWAN tells whether a rule's interface list ("wan" or "lan,wan") holds
+// the interface OPNsense calls "wan", whatever its description.
+func onWAN(ifs string) bool {
+	for _, k := range strings.Split(ifs, ",") {
+		if strings.TrimSpace(k) == "wan" {
+			return true
+		}
+	}
+	return false
 }
