@@ -40,8 +40,8 @@ func (a *App) Summary(ctx context.Context, d time.Duration) (string, string) {
 	db.QueryRowContext(ctx, `SELECT COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0) FROM fw WHERE ts>=?`, since).Scan(&blocks, &passes)
 	db.QueryRowContext(ctx, `SELECT COALESCE(SUM(sev<>'Low'),0), COALESCE(SUM(sev='High'),0) FROM alerts WHERE ts>=?`+a.mutedSQL(), since).Scan(&threats, &high)
 	fmt.Fprintf(&b, "Internet: %s down, %s up\n", fmtBytes(wanIn), fmtBytes(wanOut))
-	fmt.Fprintf(&b, "Firewall: %d blocked, %d allowed (logged rules)\n", blocks, passes)
-	fmt.Fprintf(&b, "Threats: %d medium/high (%d high)\n", threats, high)
+	fmt.Fprintf(&b, "Firewall: %s blocked, %s allowed (logged rules)\n", fmtNum(blocks), fmtNum(passes))
+	fmt.Fprintf(&b, "Threats: %s medium/high (%s high)\n", fmtNum(threats), fmtNum(high))
 
 	names := a.displayNames()
 	a.mu.RLock()
@@ -81,7 +81,7 @@ func (a *App) Summary(ctx context.Context, d time.Duration) (string, string) {
 	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM devices WHERE first_seen>=?`, since).Scan(&newDev)
 	fmt.Fprintf(&b, "New devices: %d\n", newDev)
 	if cs.Updated > 0 {
-		fmt.Fprintf(&b, "CrowdSec: %d active local bans, community blocklist %d IPs\n", len(cs.Bans), cs.Community+cs.Community6)
+		fmt.Fprintf(&b, "CrowdSec: %d active local bans, community blocklist %s IPs\n", len(cs.Bans), fmtNum(int64(cs.Community+cs.Community6)))
 	}
 	title := "fwdash weekly summary"
 	if d < 7*24*time.Hour {

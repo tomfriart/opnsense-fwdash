@@ -135,7 +135,7 @@ func (a *App) pollCrowdSec(ctx context.Context) error {
 		for _, b := range bans {
 			if !seen[b.IP] {
 				a.notif.Fire("crowdsec_ban", "cs:"+b.IP, "CrowdSec banned "+b.IP,
-					fmt.Sprintf("%s (%s, %s) · %s · %d events · expires in %s", b.IP, b.CC, b.AS, b.Reason, b.Events, b.Expires), false)
+					fmt.Sprintf("%s (%s) · %s · %d events · expires in %s", b.IP, joinSet(b.CC, b.AS), b.Reason, b.Events, b.Expires), false)
 			}
 		}
 	}
@@ -179,4 +179,18 @@ func (a *App) handleUnban(w http.ResponseWriter, r *http.Request) {
 	log.Printf("crowdsec: decision %d deleted from fwdash (%s)", req.ID, res.Result)
 	a.pollCrowdSec(ctx)
 	writeJSON(w, map[string]any{"ok": res.Result == "deleted", "result": res.Result})
+}
+
+// joinSet joins the parts that are not empty: "LT", or "US, DIGITALOCEAN-ASN".
+func joinSet(parts ...string) string {
+	var out []string
+	for _, p := range parts {
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 {
+		return "unknown"
+	}
+	return strings.Join(out, ", ")
 }

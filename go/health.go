@@ -71,7 +71,20 @@ func (a *App) pollHealth(ctx context.Context) error {
 
 type gwAcc struct {
 	delay, loss float64
-	n, down     int
+	nd, nl      int // samples with a delay (gateway up and measured), with a loss
+	down        int
+}
+
+// minute gives the averages, -1 for "not measured".
+func (g *gwAcc) minute() (delay, loss float64) {
+	delay, loss = -1, -1
+	if g.nd > 0 {
+		delay = g.delay / float64(g.nd)
+	}
+	if g.nl > 0 {
+		loss = g.loss / float64(g.nl)
+	}
+	return
 }
 
 func (a *App) accGateways(gws []Gateway) {
@@ -83,10 +96,13 @@ func (a *App) accGateways(gws []Gateway) {
 			acc = &gwAcc{}
 			a.gwMin[g.Name] = acc
 		}
-		if g.Delay >= 0 {
+		if g.Delay >= 0 && g.Online { // a gateway that is down reports 0 ms
 			acc.delay += g.Delay
-			acc.loss += max(g.Loss, 0)
-			acc.n++
+			acc.nd++
+		}
+		if g.Loss >= 0 {
+			acc.loss += g.Loss
+			acc.nl++
 		}
 		if !g.Online {
 			acc.down++

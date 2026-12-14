@@ -26,7 +26,7 @@ R.security = () => {
   $('#logins').innerHTML = (fails.length ? `<div class="status err" style="margin-bottom:8px">${num(fails.length)} failed login${fails.length > 1 ? 's' : ''} in the recent log</div>` : '') +
     (real.length ? `<div class="logins">${real.slice(0, 10).map((l) => `<div class="ev"><span class="mono muted" title="${esc(new Date(l.ts).toLocaleString([], { hourCycle: 'h23' }))}">${ago(l.ts)}</span><span class="k ${l.ok ? 'PASS' : 'BLOCK'}">${l.ok ? 'OK' : 'FAIL'}</span><span>${esc(l.user)} · ${esc(l.service)} · <span class="mono">${esc(l.from)}</span></span></div>`).join('')}</div>`
       : '<div class="empty">No logins in the recent log.</div>') +
-    (ls.length > real.length ? `<p class="muted small" style="margin:6px 0 0">${num(ls.length - real.length)} TOTP-first attempts that were followed by a normal login are hidden.</p>` : '');
+    (ls.length > real.length ? `<p class="muted small" style="margin:6px 0 0">${num(ls.length - real.length)} TOTP checks that came right before a password check (the same attempt) are hidden.</p>` : '');
   const cs = S.more.certs || [];
   $('#certs').innerHTML = cs.length ? cs.map((c) => {
     const d = daysLeft(c.expires);

@@ -19,7 +19,8 @@ type Login struct {
 	Service  string `json:"service"`
 	From     string `json:"from"`
 	OK       bool   `json:"ok"`
-	Fallback bool   `json:"fallback"` // failed method immediately followed by a success
+	Fallback bool   `json:"fallback"` // the TOTP step right before a password check of the same attempt
+	totp     bool   // checked with TOTP
 }
 
 var loginRe = regexp.MustCompile(`user (\S+) (authenticated successfully|failed authentication) for (\S+).* at (\S+)\s*$`)
@@ -48,17 +49,18 @@ func ParseLogins(b []byte) ([]Login, error) {
 		if from == "-" {
 			from = "console/SSH"
 		}
-		out = append(out, Login{TS: t.UnixMilli(), User: m[1], Service: m[3], From: from, OK: m[2] == "authenticated successfully"})
+		out = append(out, Login{TS: t.UnixMilli(), User: m[1], Service: m[3], From: from, OK: m[2] == "authenticated successfully", totp: strings.Contains(x.Line, "TOTP")})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].TS > out[j].TS })
-	// OPNsense tries TOTP first, so each normal password login logs a failure
-	// right before the success: mark those so they do not look like attacks.
+	// OPNsense tries TOTP first, so each password check logs a TOTP failure
+	// right before it, whether the password is right or wrong: that is one
+	// attempt, so the TOTP line is marked and not shown or counted.
 	for i := range out {
 		if out[i].OK {
 			continue
 		}
 		for j := range out {
-			if out[j].OK && out[j].User == out[i].User && out[j].Service == out[i].Service && out[j].From == out[i].From &&
+			if j != i && (out[j].OK || out[i].totp && !out[j].totp) && out[j].User == out[i].User && out[j].Service == out[i].Service && out[j].From == out[i].From &&
 				out[j].TS >= out[i].TS && out[j].TS-out[i].TS <= 10000 {
 				out[i].Fallback = true
 				break

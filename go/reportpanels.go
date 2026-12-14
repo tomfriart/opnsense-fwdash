@@ -465,7 +465,7 @@ func buildOverview(ctx context.Context, a *App, q *Query, r *Report) error {
 	for _, g := range gws {
 		st := tagC(orDash(g.Status), map[bool]string{true: "grn", false: "red"}[g.Online])
 		d, l := Cell{V: g.Delay, T: "—"}, Cell{V: g.Loss, T: "—"}
-		if g.Delay >= 0 {
+		if g.Delay >= 0 && g.Online { // down: its 0 ms is no measurement
 			d = floatC(g.Delay, " ms")
 		}
 		if g.Loss >= 0 {

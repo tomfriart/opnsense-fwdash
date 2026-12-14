@@ -190,3 +190,25 @@ func TestRedactDiffMore(t *testing.T) {
 		t.Fatalf("unexpected form: %q", out[0])
 	}
 }
+
+// A wrong password logs a TOTP failure and then a password failure a few
+// seconds later: one attempt, not two.
+func TestParseLoginsOneFailedAttempt(t *testing.T) {
+	b := []byte(`{"rows":[
+	{"timestamp":"2026-12-13T13:09:53","line":"user bob failed authentication for WebGui on OPNsense\\Auth\\Services\\WebGui via OPNsense\\Auth\\Local at 192.0.2.7"},
+	{"timestamp":"2026-12-13T13:09:51","line":"user bob failed authentication for WebGui on OPNsense\\Auth\\Services\\WebGui via OPNsense\\Auth\\LocalTOTP at 192.0.2.7"},
+	{"timestamp":"2026-12-13T13:00:00","line":"user eve failed authentication for WebGui on OPNsense\\Auth\\Services\\WebGui via OPNsense\\Auth\\LocalTOTP at 192.0.2.8"}]}`)
+	l, err := ParseLogins(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var shown int
+	for _, x := range l {
+		if !x.OK && !x.Fallback {
+			shown++
+		}
+	}
+	if shown != 2 { // bob once, eve once (a TOTP-only user: nothing followed)
+		t.Fatalf("%d failed attempts shown: %+v", shown, l)
+	}
+}

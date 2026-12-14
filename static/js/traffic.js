@@ -264,10 +264,11 @@ R.gw = () => {
   el.innerHTML = `<svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency and packet loss for ${esc(S.gwName)}">${axes}${downBars}${lossBars}${line}</svg>`;
   const sorted = delays.slice().sort((a, b) => a - b);
   const pct = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-  const lossAvg = pts.reduce((a, p) => a + (p.loss || 0), 0) / pts.length;
+  const lossPts = pts.filter((p) => p.loss != null);
+  const lossAvg = lossPts.length ? lossPts.reduce((a, p) => a + p.loss, 0) / lossPts.length : null;
   const downMin = pts.filter((p) => p.down > 0).length * g.bucket / 60;
-  $('#gwSum').innerHTML = `<span class="chip"><i class="sw" style="background:#38bdf8;height:3px"></i>Latency · median ${pct(0.5).toFixed(1)} ms · 95% ${pct(0.95).toFixed(1)} ms</span>
-    <span class="chip"><i class="sw" style="background:#fb7185"></i>Packet loss · average ${lossAvg.toFixed(2)}%</span>
+  $('#gwSum').innerHTML = `<span class="chip"><i class="sw" style="background:#38bdf8;height:3px"></i>Latency · ${sorted.length ? `median ${pct(0.5).toFixed(1)} ms · 95% ${pct(0.95).toFixed(1)} ms` : 'not measured'}</span>
+    <span class="chip"><i class="sw" style="background:#fb7185"></i>Packet loss · ${lossAvg == null ? 'not measured' : `average ${lossAvg.toFixed(2)}%`}</span>
     <span class="chip"><i class="sw" style="background:#f43f5e;opacity:.4"></i>Down · ${downMin ? '~' + Math.round(downMin) + ' min' : 'never'}</span>`;
 };
 

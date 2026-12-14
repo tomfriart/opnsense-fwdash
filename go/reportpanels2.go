@@ -402,7 +402,7 @@ func buildSecurity(ctx context.Context, a *App, q *Query, r *Report) error {
 		}
 		note := ""
 		if l.Fallback {
-			note = "first step of a login that then succeeded"
+			note = "TOTP check right before the password check: the same attempt"
 		}
 		lt.Rows = append(lt.Rows, []Cell{timeC(l.TS), res, txtC(l.User), txtC(l.Service), ipC(l.From, ""), txtC(note)})
 	}
@@ -610,7 +610,7 @@ func buildQuality(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.add(&Section{Title: "Delay", Chart: &Chart{ID: "delay", Kind: "line", Unit: "ms", T: b.times(), Step: b.step, Zoom: true, Series: ds}})
 	r.add(&Section{Title: "Packet loss", Chart: &Chart{ID: "loss", Kind: "line", Unit: "pct", T: b.times(), Step: b.step, Zoom: true, Series: ls}})
 	t := &Table{ID: "gateways", Cols: []Col{{Name: "Gateway"}, {Name: "Average delay", Num: true}, {Name: "Worst minute", Num: true}, {Name: "Average loss", Num: true}, {Name: "Worst loss", Num: true}, {Name: "Minutes down", Num: true}, {Name: "Minutes measured", Num: true}}, Empty: "No gateway measurements in this range."}
-	rows, err := a.st.db.QueryContext(ctx, `SELECT name, AVG(CASE WHEN delay>=0 THEN delay END), MAX(delay), AVG(CASE WHEN loss>=0 THEN loss END), MAX(loss), SUM(down>0), COUNT(*)`+where+` GROUP BY name ORDER BY name`, args...)
+	rows, err := a.st.db.QueryContext(ctx, `SELECT name, AVG(CASE WHEN delay>=0 THEN delay END), MAX(CASE WHEN delay>=0 THEN delay END), AVG(CASE WHEN loss>=0 THEN loss END), MAX(CASE WHEN loss>=0 THEN loss END), SUM(down>0), SUM(delay>=0 OR loss>=0)`+where+` GROUP BY name ORDER BY name`, args...)
 	if err != nil {
 		return err
 	}
@@ -625,7 +625,19 @@ func buildQuality(ctx context.Context, a *App, q *Query, r *Report) error {
 		}
 		worstLoss, worstDelay = max(worstLoss, ml.Float64), max(worstDelay, md.Float64)
 		downMin += dn
-		t.Rows = append(t.Rows, []Cell{txtC(n), floatC(ad.Float64, " ms"), floatC(md.Float64, " ms"), pctC(al.Float64), pctC(ml.Float64), numC(dn), numC(cnt)})
+		ms := func(v sql.NullFloat64) Cell { // not measured: a dash
+			if !v.Valid {
+				return Cell{V: -1, T: "—"}
+			}
+			return floatC(v.Float64, " ms")
+		}
+		pc := func(v sql.NullFloat64) Cell {
+			if !v.Valid {
+				return Cell{V: -1, T: "—"}
+			}
+			return pctC(v.Float64)
+		}
+		t.Rows = append(t.Rows, []Cell{txtC(n), ms(ad), ms(md), pc(al), pc(ml), numC(dn), numC(cnt)})
 	}
 	rows.Close()
 	r.Stats = []Stat{

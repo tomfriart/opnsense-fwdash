@@ -210,10 +210,7 @@ func (a *App) flushExtras(ts int64) {
 		return
 	}
 	for name, g := range gw {
-		d, l := -1.0, -1.0
-		if g.n > 0 {
-			d, l = g.delay/float64(g.n), g.loss/float64(g.n)
-		}
+		d, l := g.minute()
 		tx.Exec(`INSERT INTO gw VALUES(?,?,?,?,?)`, ts, name, d, l, g.down)
 	}
 	// keep the 15 biggest destinations per client per minute
