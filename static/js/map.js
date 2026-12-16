@@ -1,7 +1,7 @@
 // The world map: country colours, blocked countries, live pins, history dots,
 // the tooltip, zoom, the GeoIP box for a selected country, and the country lists.
 import { $, esc, num, fmtBps, fmtBytes, post } from './util.js';
-import { S, ISO, NAME, MAP, R, mark, live, blockedCC, geoRows, rangeLabel } from './state.js';
+import { S, ISO, NAME, MAP, R, mark, live, blockedCC, geoRulesFor, geoRows, rangeLabel } from './state.js';
 import { showTip, hideTip, msg, confirmBox } from './ui.js';
 
 // --------------- world map ---------------
@@ -124,7 +124,7 @@ function mapTipHtml(t) {
   }
   return `<b>${esc(NAME[cc] || cc)}</b> <span class="muted">${esc(cc)}</span>${blk ? ' <span style="color:#fb7185">· blocked</span>' : ''}
     <div class="muted">${live() ? 'Last 15 min' : 'Selected range'}: ${fmtBytes(g.bytes)} traffic · <span style="${g.blocks ? 'color:#fda4af' : ''}">${num(g.blocks)} blocks</span>${g.bps ? ' · now ' + fmtBps(g.bps) : ''}</div>
-    ${blk && S.blocked.rules?.length ? `<div class="muted">Rule: ${esc(S.blocked.rules[0])}</div>` : ''}${ips}
+    ${geoRulesFor(cc).map((r) => `<div class="muted small"><span style="color:${r.action === 'pass' ? '#5eead4' : '#fda4af'}">${esc(r.text)}</span> · ${esc(r.desc || '(no description)')} <span class="muted">(${esc(r.iface)})</span></div>`).join('')}${ips}
     <div class="muted small">Click to filter the log and allow or block it</div>`;
 }
 // called on mouse moves and after every map redraw, so the text follows the live numbers
@@ -252,6 +252,7 @@ R.countries = () => {
   const tops = rows.filter((g) => g.bytes > 0).sort((a, b) => b.bytes - a.bytes).slice(0, 8);
   const max = tops[0]?.bytes || 1;
   const b = S.blocked || {};
+  const partial = (b.geoRules || []).filter((r) => !r.full);
   const blk = rows.filter((g) => g.blocks > 0).sort((a, c) => c.blocks - a.blocks).slice(0, 12);
   let blockedHtml;
   if (b.mode === 'allow') {
@@ -274,7 +275,8 @@ R.countries = () => {
     <div style="border-top:1px solid var(--line);padding-top:12px">
       <h2 style="font-size:13px;color:#fb7185;margin-bottom:8px">Blocked countries</h2>
       ${blockedHtml}<div class="cchips">${chips || '<span class="muted small">No blocks from other countries yet.</span>'}</div>
-      ${b.rules?.length ? `<p class="muted small" style="margin:10px 0 0">From alias <span class="mono">${esc((b.aliases || []).join(', '))}</span>, used by rule${b.rules.length > 1 ? 's' : ''} “${esc(b.rules.join('”, “'))}”. Refreshed every 5 min.</p>` : ''}
+      ${b.rules?.length ? `<p class="muted small" style="margin:10px 0 0">From alias${(b.aliases || []).length > 1 ? 'es' : ''} <span class="mono">${esc((b.aliases || []).join(', '))}</span>, used by rule${b.rules.length > 1 ? 's' : ''} “${esc(b.rules.join('”, “'))}”. Refreshed every 5 min.</p>` : ''}
+      ${partial.length ? `<h2 style="font-size:13px;margin:12px 0 6px">Other GeoIP rules</h2>${partial.map((r) => `<div class="small" style="margin-bottom:4px"><span style="color:${r.action === 'pass' ? '#5eead4' : '#fda4af'}">${esc(r.action)}</span>${r.side === 'destination' ? ' to' : ' from'} ${r.inverted ? 'all except ' : ''}<span class="mono">${esc(r.countries.join(', '))}</span>${r.ports ? ' · port ' + esc(r.ports) : ''} · ${esc(r.desc || '(no description)')} <span class="muted">(${esc(r.iface)})</span></div>`).join('')}<p class="muted small" style="margin:4px 0 0">These limit some ports or directions only, so the map does not hatch them. Hover a country to see every rule for it.</p>` : ''}
     </div>`;
 };
 $('#countries').addEventListener('click', (e) => {

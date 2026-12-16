@@ -50,6 +50,13 @@ export function blockedCC(cc) {
   const inList = (b.countries || []).includes(cc);
   return b.mode === 'allow' ? !inList : inList;
 }
+// the GeoIP rules that match a country, with a short text: "blocks all", "blocks port 22", "passes port 443", "to it: blocks all"
+export function geoRulesFor(cc) {
+  return (S.blocked?.geoRules || []).filter((r) => r.countries.includes(cc) !== r.inverted).map((r) => {
+    const what = (r.action === 'pass' ? 'passes ' : r.action + 's ') + (r.ports ? 'port ' + r.ports : 'all');
+    return { ...r, text: (r.side === 'destination' ? 'traffic to it: ' : '') + what };
+  });
+}
 export function geoRows() { return live() ? S.geo : (S.hist?.geo || []); }
 export function fwRows() { return live() ? (S.paused ? S.frozen : S.fw) : (S.hist?.fw || []); }
 export function rangeLabel() { return { '1h': 'last hour', '24h': 'last 24 h', '7d': 'last 7 days', '30d': 'last 30 days', '1y': 'last year' }[S.range] || 'live'; }

@@ -219,12 +219,26 @@ func SevFromRule(s string) string {
 // ---------- GeoIP block rules ----------
 
 type Blocked struct {
-	Mode      string   `json:"mode"`      // "allow": everything except Countries is blocked; "deny": Countries are blocked; "" none
-	Countries []string `json:"countries"` // alias content
-	Aliases   []string `json:"aliases"`
-	Rules     []string `json:"rules"`
-	Hits      int64    `json:"hits"` // packets blocked by the alias (OPNsense counters)
-	Updated   int64    `json:"updated"`
+	Mode      string    `json:"mode"`      // "allow": everything except Countries is blocked; "deny": Countries are blocked; "" none
+	Countries []string  `json:"countries"` // allowed (allow) or blocked (deny) countries, from all full GeoIP block rules
+	Aliases   []string  `json:"aliases"`
+	Rules     []string  `json:"rules"`
+	Hits      int64     `json:"hits"`     // packets blocked by the aliases (OPNsense counters)
+	GeoRules  []GeoRule `json:"geoRules"` // every enabled rule that uses a GeoIP alias
+	Updated   int64     `json:"updated"`
+}
+
+// GeoRule is one enabled firewall rule with a GeoIP alias as source or destination.
+type GeoRule struct {
+	Desc      string   `json:"desc"`
+	Action    string   `json:"action"` // block, reject or pass
+	Iface     string   `json:"iface"`
+	Side      string   `json:"side"`     // source (traffic from the countries) or destination (to them)
+	Inverted  bool     `json:"inverted"` // "not": the rule matches every country except these
+	Alias     string   `json:"alias"`
+	Countries []string `json:"countries"`
+	Ports     string   `json:"ports,omitempty"`
+	Full      bool     `json:"full"` // blocks all inbound traffic from the countries (no port or destination limit)
 }
 
 type rawAliases struct {
@@ -244,12 +258,18 @@ type rawRules struct {
 		Description string `json:"description"`
 		SourceNet   string `json:"source_net"`
 		SourceNot   string `json:"source_not"`
+		DestNet     string `json:"destination_net"`
+		DestNot     string `json:"destination_not"`
+		DestPort    string `json:"destination_port"`
 		Interface   string `json:"interface"`
+		IfName      string `json:"%interface"`
 		Direction   string `json:"direction"`
 	} `json:"rows"`
 }
 
-// ParseBlocked finds enabled block/reject rules whose source is a GeoIP alias.
+// ParseBlocked collects every enabled rule that uses a GeoIP alias. The map's
+// blocked countries come from the full inbound block rules together: every
+// allow-list must allow a country, and no deny-list may hold it.
 func ParseBlocked(aliasJSON, rulesJSON []byte) (Blocked, error) {
 	var a rawAliases
 	var r rawRules
@@ -270,42 +290,76 @@ func ParseBlocked(aliasJSON, rulesJSON []byte) (Blocked, error) {
 			for _, c := range strings.FieldsFunc(x.Content, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' }) {
 				cc = append(cc, strings.ToUpper(c))
 			}
+			sort.Strings(cc)
 			h, _ := strconv.ParseInt(x.InBlock, 10, 64)
 			geos[x.Name] = geo{cc, h}
 		}
 	}
-	b := Blocked{Countries: []string{}, Aliases: []string{}, Rules: []string{}}
-	set := map[string]bool{}
+	b := Blocked{Countries: []string{}, Aliases: []string{}, Rules: []string{}, GeoRules: []GeoRule{}}
+	var allow map[string]bool // nil: no allow-list yet
+	deny := map[string]bool{}
 	seenAlias := map[string]bool{}
 	for _, x := range r.Rows {
-		if x.Enabled != "1" || x.Action == "pass" {
+		if x.Enabled != "1" {
 			continue
 		}
-		g, ok := geos[x.SourceNet]
+		action := x.Action
+		if action == "" {
+			action = "pass"
+		}
+		side, alias, not := "source", x.SourceNet, x.SourceNot == "1"
+		g, ok := geos[alias]
 		if !ok {
+			side, alias, not = "destination", x.DestNet, x.DestNot == "1"
+			if g, ok = geos[alias]; !ok {
+				continue
+			}
+		}
+		iface := x.IfName
+		if x.Interface == "" {
+			iface = "all (floating)"
+		} else if iface == "" {
+			iface = x.Interface
+		}
+		full := action != "pass" && side == "source" && x.Direction != "out" && x.DestPort == "" &&
+			(x.DestNet == "" || x.DestNet == "any") && x.DestNot != "1"
+		b.GeoRules = append(b.GeoRules, GeoRule{Desc: x.Description, Action: action, Iface: iface, Side: side,
+			Inverted: not, Alias: alias, Countries: append([]string{}, g.cc...), Ports: x.DestPort, Full: full})
+		if !full {
 			continue
-		}
-		mode := "deny"
-		if x.SourceNot == "1" {
-			mode = "allow"
-		}
-		if b.Mode == "" {
-			b.Mode = mode
-		}
-		if mode != b.Mode {
-			continue // mixing allow- and deny-lists: keep the first kind
 		}
 		b.Rules = append(b.Rules, x.Description)
-		if !seenAlias[x.SourceNet] {
-			seenAlias[x.SourceNet] = true
-			b.Aliases = append(b.Aliases, x.SourceNet)
+		if !seenAlias[alias] {
+			seenAlias[alias] = true
+			b.Aliases = append(b.Aliases, alias)
 			b.Hits += g.hits
+		}
+		if not { // allow-list: a country must be in every one
+			in := map[string]bool{}
 			for _, c := range g.cc {
-				if !set[c] {
-					set[c] = true
-					b.Countries = append(b.Countries, c)
+				if allow == nil || allow[c] {
+					in[c] = true
 				}
 			}
+			allow = in
+		} else {
+			for _, c := range g.cc {
+				deny[c] = true
+			}
+		}
+	}
+	switch {
+	case allow != nil:
+		b.Mode = "allow"
+		for c := range allow {
+			if !deny[c] {
+				b.Countries = append(b.Countries, c)
+			}
+		}
+	case len(deny) > 0:
+		b.Mode = "deny"
+		for c := range deny {
+			b.Countries = append(b.Countries, c)
 		}
 	}
 	sort.Strings(b.Countries)
