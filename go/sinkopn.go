@@ -401,3 +401,21 @@ func (a *App) handleSinkSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]any{"snatMode": mode, "snatOK": mode == "hybrid" || mode == "advanced", "returnPath": hasReturn,
 		"alias": sinkAliasName(ip), "deviceIf": a.ifaceKeyOf(ip), "sinkIf": a.ifaceKeyOf(a.sink.IP), "sink": fmt.Sprintf("%s:%d", a.sink.IP, a.sink.Port)})
 }
+
+// sinkApplyLearned puts newly learned addresses in the devices' aliases and
+// closes the devices' open connections to them.
+func (a *App) sinkApplyLearned(learned map[string][]string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	aliasMu.Lock()
+	defer aliasMu.Unlock()
+	for ip, addrs := range learned {
+		if err := a.sinkSync(ctx, ip); err != nil {
+			log.Printf("sinkhole: learned %v for %s, but updating OPNsense failed: %v", addrs, ip, err)
+			continue // stays stored; the next change or learned address syncs it again
+		}
+		a.sinkKillStates(ctx, ip, addrs)
+		log.Printf("sinkhole: learned %v for %s", addrs, ip)
+	}
+	a.saveSinkhole()
+}

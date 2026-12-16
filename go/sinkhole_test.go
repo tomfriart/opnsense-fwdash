@@ -74,3 +74,27 @@ func TestSinkholeLoadsFromSetting(t *testing.T) {
 		t.Fatalf("got %+v", a.more.Sinkhole)
 	}
 }
+
+func TestSinkLearnAddsAnswerIPs(t *testing.T) {
+	a, _ := newTestApp(t)
+	a.more.Sinkhole["192.168.10.50"] = []SinkDest{{Dest: "example.com"}, {Dest: "203.0.113.0/24"}}
+	b := []byte(`{"data":[
+	{"client":"192.168.10.50","question":{"name":"api.example.com","type":"A"},"answer":[{"type":"A","value":"198.51.100.9"},{"type":"A","value":"10.0.0.5"},{"type":"CNAME","value":"x.example.net"}]},
+	{"client":"192.168.10.50","question":{"name":"example.com","type":"AAAA"},"answer":[{"type":"AAAA","value":"2001:db8::9"}]},
+	{"client":"192.168.10.50","question":{"name":"other.org","type":"A"},"answer":[{"type":"A","value":"198.51.100.20"}]},
+	{"client":"192.168.10.51","question":{"name":"example.com","type":"A"},"answer":[{"type":"A","value":"198.51.100.30"}]}]}`)
+	list, err := ParseAdGuardLog(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed := a.sinkLearn(list)
+	if !reflect.DeepEqual(changed["192.168.10.50"], []string{"198.51.100.9"}) || len(changed) != 1 {
+		t.Fatalf("changed %v", changed)
+	}
+	if got := a.more.Sinkhole["192.168.10.50"][0].Learned; !reflect.DeepEqual(got, []string{"198.51.100.9"}) {
+		t.Fatalf("learned %v", got)
+	}
+	if again := a.sinkLearn(list); len(again) != 0 {
+		t.Fatalf("second time changed %v", again)
+	}
+}

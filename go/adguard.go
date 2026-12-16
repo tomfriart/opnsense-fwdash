@@ -118,7 +118,13 @@ func (a *App) pollAdGuard(ctx context.Context, s *agServer) error {
 	if len(fresh) == 0 {
 		return nil
 	}
-	a.noteQueries(a.notForwarded(s, fresh))
+	mine := a.notForwarded(s, fresh)
+	a.noteQueries(mine)
+	if a.sink != nil {
+		if learned := a.sinkLearn(mine); len(learned) > 0 {
+			go a.sinkApplyLearned(learned)
+		}
+	}
 	a.st.SetSetting(s.cursor, fresh[0].Time.Format(time.RFC3339Nano))
 	return nil
 }

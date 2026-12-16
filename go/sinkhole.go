@@ -84,3 +84,43 @@ func sinkMatches(name, dest string) bool {
 	name = strings.TrimSuffix(strings.ToLower(name), ".")
 	return name == dest || strings.HasSuffix(name, "."+dest)
 }
+
+const sinkMaxLearned = 200 // per domain: an alias stays small enough for OPNsense
+
+// sinkLearn adds the public IPv4 answers a sinkholed device got for its sinkholed
+// domains (and their subdomains). It returns the new addresses per device.
+func (a *App) sinkLearn(list []agEntry) map[string][]string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.more.Sinkhole) == 0 {
+		return nil
+	}
+	out := map[string][]string{}
+	for _, e := range list {
+		ds := a.more.Sinkhole[e.Client]
+		if len(ds) == 0 {
+			continue
+		}
+		for i := range ds {
+			if !sinkMatches(e.Question.Name, ds[i].Dest) {
+				continue
+			}
+			for _, ans := range e.Answer {
+				v, _ := ans.Value.(string)
+				ip := net.ParseIP(v)
+				if ans.Type != "A" || ip == nil || ip.To4() == nil || isPrivate(ip) || len(ds[i].Learned) >= sinkMaxLearned {
+					continue
+				}
+				known := false
+				for _, l := range ds[i].Learned {
+					known = known || l == ip.String()
+				}
+				if !known {
+					ds[i].Learned = append(ds[i].Learned, ip.String())
+					out[e.Client] = append(out[e.Client], ip.String())
+				}
+			}
+		}
+	}
+	return out
+}
