@@ -1,4 +1,4 @@
-# fwdash
+# <img src="static/icons/icon.svg" alt="" width="44" align="top"> fwdash
 
 [![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
@@ -12,16 +12,21 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 ## What it shows
 
 - **At a glance**: blocks and passes per minute, threats in the last hour, internet download and
-  upload right now with a graph of the last 15 minutes, and the countries your GeoIP rule blocks
-- **Live firewall log** (pass / block) with filters, and **Suricata threats**, grouped per sender;
-  mute a noisy signature with one click.
+  upload right now with a graph of the last 15 minutes, and the countries your GeoIP rules block
+- **Live firewall log** (pass / block) with filters; click a rule to hide its entries (one switch
+  turns that off again, kept on the server for every browser). In the history views the footer says
+  how many entries the range holds, how far back the shown ones go and how long the log is kept.
+  **Suricata threats**, grouped per sender; mute a noisy signature with one click.
   Behind a reverse proxy of your own (say a VPS reached over WireGuard) the real sender is shown,
   taken from the proxy's `X-Forwarded-For` header in Suricata's alert (see `TRUSTED_PROXIES`)
 - **IP details** for any address: country, owner (AS), reverse DNS, first and last seen, blocks per
   hour, ports tried and recent events, with **Block this IP**
 - **Top blocked** source IPs, targeted ports and the rules that block most
-- **World map** of traffic per country, with the countries your GeoIP rule blocks hatched;
-  click a country to allow or block it. In the 1 h / 24 h / 7 d views a red dot per country shows the
+- **World map** of traffic per country, with the countries your GeoIP rules block hatched (every
+  WAN rule that uses a GeoIP alias is read, allow-lists and block-lists together);
+  click a country to allow or block it. **Exceptions** are shown too: addresses in a blocked country
+  that a pass rule placed above the GeoIP block lets in anyway get an amber `[DE 203.0.113.7]` tag,
+  and hovering the country lists them with their rule. In the 1 h / 24 h / 7 d views a red dot per country shows the
   number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
   approximate city location (live blocks too). Hover a country or dot for details; the text updates live
 - **Traffic per device** (download / upload, local traffic included), top talkers and a live "who talks to whom" flow chart
