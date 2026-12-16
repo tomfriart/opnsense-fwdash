@@ -48,28 +48,34 @@ func parseSinkDest(s string) (string, error) {
 	return s, nil
 }
 
+// The rules use the device's network alias; OPNsense refuses domain names
+// there, so they sit in a host alias (which refuses networks) nested in it.
 func sinkAliasName(ip string) string {
 	return "fwdash_sink_" + strings.ReplaceAll(ip, ".", "_")
 }
 
-// sinkAliasContent is what the device's alias holds: every destination and learned address once.
-func sinkAliasContent(ds []SinkDest) []string {
+func sinkDNSAliasName(ip string) string { return sinkAliasName(ip) + "_dns" }
+
+// sinkAliasParts splits the destinations: addresses and networks (with the
+// learned addresses) for the network alias, domains for the host alias.
+func sinkAliasParts(ds []SinkDest) (nets, domains []string) {
 	seen := map[string]bool{}
-	var out []string
-	add := func(s string) {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
 	for _, d := range ds {
-		add(d.Dest)
-		for _, l := range d.Learned {
-			add(l)
+		for _, s := range append([]string{d.Dest}, d.Learned...) {
+			if seen[s] {
+				continue
+			}
+			seen[s] = true
+			if isDomainDest(s) {
+				domains = append(domains, s)
+			} else {
+				nets = append(nets, s)
+			}
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(nets)
+	sort.Strings(domains)
+	return nets, domains
 }
 
 func isDomainDest(d string) bool {

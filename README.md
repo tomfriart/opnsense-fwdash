@@ -172,9 +172,10 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
 - **Sinkhole** (with `SINK` set): per device, a list of IPv4 addresses, networks and domains.
   Traffic from the device to them (TCP and UDP on any port, and ping) is redirected to fwdash's
   fake server: TCP connections are accepted (plain HTTP gets an empty `200 OK`), UDP is
-  dropped quietly. HTTPS fails at the certificate check; most devices treat that as a server
-  problem and retry. On first use for a device, after you confirm, fwdash creates an alias
-  `fwdash_sink_<ip>` and two port forwards for that device, and once one outbound NAT rule
+  dropped quietly. HTTPS connects but never completes (no certificate is sent); most devices treat
+  that as a server problem and retry. On first use for a device, after you confirm, fwdash creates an alias
+  `fwdash_sink_<ip>` (addresses and networks) with `fwdash_sink_<ip>_dns` (domains) inside it and
+  two port forwards for that device, and once one outbound NAT rule
   (the way back for devices on the same network as the docker host; outbound NAT must be on
   hybrid or manual). Removing the device's last destination deletes them again. A domain is
   resolved by OPNsense, and with AdGuard Home fwdash also adds the addresses the device itself

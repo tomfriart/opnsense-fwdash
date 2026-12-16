@@ -51,19 +51,18 @@ func looksHTTP(b []byte) bool {
 	return false
 }
 
-// runSink listens on addr (e.g. ":8085") for TCP and UDP until ctx ends.
-func runSink(ctx context.Context, addr string) error {
+// listenSink opens the sink's TCP and UDP ports (e.g. ":8085").
+func listenSink(addr string) (net.Listener, net.PacketConn, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
-		return err
+		return nil, nil, err
 	}
 	pc, err := net.ListenPacket("udp", addr)
 	if err != nil {
 		ln.Close()
-		return err
+		return nil, nil, err
 	}
-	serveSink(ctx, ln, pc)
-	return nil
+	return ln, pc, nil
 }
 
 func serveSink(ctx context.Context, ln net.Listener, pc net.PacketConn) {

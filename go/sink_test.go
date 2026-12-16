@@ -49,6 +49,9 @@ func TestSinkAnswersHTTPAndHoldsOthers(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go serveSink(ctx, ln, pc)
+	if _, _, err := listenSink(ln.Addr().String()); err == nil {
+		t.Fatal("listenSink on a busy port")
+	}
 
 	c, err := net.Dial("tcp", ln.Addr().String())
 	if err != nil {
@@ -78,5 +81,16 @@ func TestSinkAnswersHTTPAndHoldsOthers(t *testing.T) {
 	defer u.Close()
 	if _, err := u.Write([]byte("ping")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestListenSinkBusyPort(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	if _, _, err := listenSink(ln.Addr().String()); err == nil {
+		t.Fatal("busy port accepted")
 	}
 }

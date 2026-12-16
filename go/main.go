@@ -71,13 +71,14 @@ func main() {
 		log.Fatal(err)
 	}
 	if app.sink != nil {
-		go func() {
-			addr := ":" + strconv.Itoa(app.sink.Port)
+		addr := ":" + strconv.Itoa(app.sink.Port)
+		if ln, pc, err := listenSink(addr); err != nil {
+			log.Printf("sink: %v (sinkhole off: rules would point at a port nobody answers)", err)
+			app.sink = nil
+		} else {
 			log.Printf("sink: listening on %s, OPNsense sends to %s:%d", addr, app.sink.IP, app.sink.Port)
-			if err := runSink(ctx, addr); err != nil {
-				log.Printf("sink: %v (sinkhole off)", err)
-			}
-		}()
+			go serveSink(ctx, ln, pc)
+		}
 	}
 
 	storeDone := make(chan struct{})

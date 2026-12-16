@@ -108,6 +108,8 @@ type App struct {
 	beh         *behaviour      // connection habits per device (behaviour.go)
 	ags         []*agServer     // AdGuard Home servers, optional, up to three (adguard.go)
 	sink        *sinkCfg        // the sinkhole's fake server, nil when SINK is not set (sink.go)
+	ctx         context.Context // the app's lifetime, set by Start
+	sinkDirty   map[string]bool // devices whose OPNsense objects still need a sync; guarded by aliasMu
 	dnsServers  map[string]bool // AdGuard servers in the settings: they ask upstream DNS themselves (dnsknown.go)
 	subnetDNS   []subnetDNS     // per subnet, the resolvers DHCP hands out
 	crowdsec    CrowdSec
@@ -154,6 +156,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 }
 
 func (a *App) Start(ctx context.Context) {
+	a.ctx = ctx
 	a.loadCustomNames()
 	a.loadBehaviour()
 	go a.resealSnaps()
@@ -178,6 +181,10 @@ func (a *App) Start(ctx context.Context) {
 	go a.every(ctx, "devices", time.Minute, a.pollDevices)
 	go a.every(ctx, "blocked", 5*time.Minute, a.pollBlocked)
 	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
+	if a.sink != nil {
+		a.sinkMarkAll() // compare every configured device with OPNsense once after a start
+		go a.every(ctx, "sinkhole", time.Minute, a.sinkRetry)
+	}
 	go a.ticker(ctx)
 	a.startExtras(ctx)
 	go a.watchLinks(ctx)

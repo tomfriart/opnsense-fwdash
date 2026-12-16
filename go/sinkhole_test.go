@@ -33,15 +33,17 @@ func TestSinkAliasName(t *testing.T) {
 	}
 }
 
-func TestSinkAliasContent(t *testing.T) {
-	got := sinkAliasContent([]SinkDest{
+func TestSinkAliasParts(t *testing.T) {
+	nets, doms := sinkAliasParts([]SinkDest{
 		{Dest: "example.com", Learned: []string{"203.0.113.9", "198.51.100.1"}},
 		{Dest: "198.51.100.1"},
 		{Dest: "203.0.113.0/24"},
 	})
-	want := []string{"198.51.100.1", "203.0.113.0/24", "203.0.113.9", "example.com"}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %v", got)
+	if want := []string{"198.51.100.1", "203.0.113.0/24", "203.0.113.9"}; !reflect.DeepEqual(nets, want) {
+		t.Fatalf("nets %v", nets)
+	}
+	if !reflect.DeepEqual(doms, []string{"example.com"}) {
+		t.Fatalf("domains %v", doms)
 	}
 }
 

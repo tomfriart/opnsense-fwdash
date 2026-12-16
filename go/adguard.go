@@ -122,7 +122,7 @@ func (a *App) pollAdGuard(ctx context.Context, s *agServer) error {
 	a.noteQueries(mine)
 	if a.sink != nil {
 		if learned := a.sinkLearn(mine); len(learned) > 0 {
-			go a.sinkApplyLearned(learned)
+			go a.sinkApplyLearned(a.ctx, learned)
 		}
 	}
 	a.st.SetSetting(s.cursor, fresh[0].Time.Format(time.RFC3339Nano))

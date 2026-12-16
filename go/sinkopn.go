@@ -112,15 +112,68 @@ func (a *App) opnSave(ctx context.Context, path string, body any) error {
 	return nil
 }
 
+// fieldValue reads a field of get_rule: text, or the selected key of an option field.
+func fieldValue(v any) string {
+	switch x := v.(type) {
+	case string:
+		return x
+	case map[string]any:
+		for k, o := range x {
+			if m, ok := o.(map[string]any); ok && fmt.Sprint(m["selected"]) == "1" {
+				return k
+			}
+		}
+	}
+	return ""
+}
+
+// addNATRule saves a rule and reads it back: a field OPNsense dropped (an
+// unknown key is ignored, not refused) would change what the rule matches, so
+// such a rule is deleted again. want maps field -> value.
+func (a *App) addNATRule(ctx context.Context, kind string, rule map[string]any, want map[string]string) error {
+	var res struct {
+		Result      string         `json:"result"`
+		UUID        string         `json:"uuid"`
+		Validations map[string]any `json:"validations"`
+	}
+	if err := a.opn.Post(ctx, "/api/firewall/"+kind+"/add_rule", map[string]any{"rule": rule}, &res); err != nil {
+		return err
+	}
+	if res.Result != "saved" {
+		return fmt.Errorf("OPNsense refused the %s rule: %v", kind, res.Validations)
+	}
+	var back struct {
+		Rule map[string]any `json:"rule"`
+	}
+	err := a.opn.Get(ctx, "/api/firewall/"+kind+"/get_rule/"+res.UUID, &back)
+	for f, v := range want {
+		if err == nil && fieldValue(back.Rule[f]) != v {
+			err = fmt.Errorf("OPNsense saved the %s rule without %s=%q", kind, f, v)
+		}
+	}
+	if err != nil {
+		a.opn.Post(ctx, "/api/firewall/"+kind+"/del_rule/"+res.UUID, nil, nil)
+		return err
+	}
+	return nil
+}
+
 // sinkSync makes OPNsense match a.more.Sinkhole[ip]. Caller holds aliasMu.
 func (a *App) sinkSync(ctx context.Context, ip string) error {
 	a.mu.RLock()
 	ds := append([]SinkDest(nil), a.more.Sinkhole[ip]...)
+	for i := range ds {
+		ds[i].Learned = append([]string(nil), ds[i].Learned...)
+	}
 	devices := len(a.more.Sinkhole)
 	a.mu.RUnlock()
-	alias := sinkAliasName(ip)
+	alias, dnsAlias := sinkAliasName(ip), sinkDNSAliasName(ip)
 	descTCP, descPing := sinkRuleDesc(ip)
 	uuid, err := a.aliasUUID(ctx, alias)
+	if err != nil {
+		return err
+	}
+	dnsUUID, err := a.aliasUUID(ctx, dnsAlias)
 	if err != nil {
 		return err
 	}
@@ -161,55 +214,76 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 				return fmt.Errorf("rules removed, but applying failed: %v", err)
 			}
 		}
-		if uuid != "" {
-			if err := a.opnSave(ctx, "/api/firewall/alias/del_item/"+uuid, nil); err != nil {
-				return err
+		deleted := false
+		for _, u := range []string{uuid, dnsUUID} { // the network alias first: it holds the other
+			if u != "" {
+				if err := a.opnSave(ctx, "/api/firewall/alias/del_item/"+u, nil); err != nil {
+					return err
+				}
+				deleted = true
 			}
+		}
+		if deleted {
 			return a.opn.Post(ctx, "/api/firewall/alias/reconfigure", nil, nil)
 		}
 		return nil
 	}
 
 	devIf, sinkIf := a.ifaceKeyOf(ip), a.ifaceKeyOf(a.sink.IP)
-	if devIf == "" || sinkIf == "" {
-		return fmt.Errorf("could not work out which interface %s or the sink %s is on yet; try again in a minute", ip, a.sink.IP)
+	if devIf == "" {
+		return fmt.Errorf("could not work out which interface %s is on yet; try again in a minute", ip)
 	}
-	content := sinkAliasContent(ds)
-	if uuid == "" {
-		body := map[string]any{"alias": map[string]any{"enabled": "1", "name": alias, "type": "host",
-			"content": strings.Join(content, "\n"), "description": "fwdash sinkhole: destinations of " + ip}}
+	if sinkIf == "" {
+		return fmt.Errorf("the sink %s is not on one of the firewall's networks: SINK must be the docker host's address on such a network", a.sink.IP)
+	}
+	nets, domains := sinkAliasParts(ds)
+	nets = append(nets, dnsAlias)
+	created := false
+	for _, x := range []struct {
+		name, uuid, typ string
+		content         []string
+	}{{dnsAlias, dnsUUID, "host", domains}, {alias, uuid, "network", nets}} {
+		if x.uuid != "" {
+			if err := a.setAliasContent(ctx, x.uuid, x.content); err != nil {
+				return err
+			}
+			continue
+		}
+		body := map[string]any{"alias": map[string]any{"enabled": "1", "name": x.name, "type": x.typ,
+			"content": strings.Join(x.content, "\n"), "description": "fwdash sinkhole: destinations of " + ip}}
 		if err := a.opnSave(ctx, "/api/firewall/alias/add_item", body); err != nil {
 			return err
 		}
+		created = true
+	}
+	if created {
 		if err := a.opn.Post(ctx, "/api/firewall/alias/reconfigure", nil, nil); err != nil {
 			return err
 		}
-	} else if err := a.setAliasContent(ctx, uuid, content); err != nil {
-		return err
 	}
 	apply := false
 	for _, r := range []struct{ desc, proto, port string }{{descTCP, "tcp/udp", strconv.Itoa(a.sink.Port)}, {descPing, "icmp", ""}} {
 		if find(dnat, r.desc) != "" {
 			continue
 		}
-		rule := map[string]any{"rule": map[string]any{
+		rule := map[string]any{
 			"disabled": "0", "interface": devIf, "ipprotocol": "inet", "protocol": r.proto,
 			"source": map[string]any{"network": ip}, "destination": map[string]any{"network": alias},
 			"target": a.sink.IP, "local-port": r.port, "log": "1", "pass": "pass", "tag": sinkTag, "descr": r.desc,
-		}}
-		if err := a.opnSave(ctx, "/api/firewall/d_nat/add_rule", rule); err != nil {
+		}
+		if err := a.addNATRule(ctx, "d_nat", rule, map[string]string{"tag": sinkTag, "pass": "pass"}); err != nil {
 			return err
 		}
 		apply = true
 	}
 	if find(snat, sinkReturnDesc) == "" {
 		// only packets a sinkhole rule tagged: other traffic to the docker host keeps its source
-		rule := map[string]any{"rule": map[string]any{
+		rule := map[string]any{
 			"enabled": "1", "interface": sinkIf, "ipprotocol": "inet", "protocol": "any",
 			"source_net": "any", "destination_net": a.sink.IP, "target": sinkIf + "ip", "tagged": sinkTag,
 			"description": sinkReturnDesc,
-		}}
-		if err := a.opnSave(ctx, "/api/firewall/source_nat/add_rule", rule); err != nil {
+		}
+		if err := a.addNATRule(ctx, "source_nat", rule, map[string]string{"tagged": sinkTag}); err != nil {
 			return err
 		}
 		apply = true
@@ -271,17 +345,6 @@ func (a *App) saveSinkhole() {
 	a.sendMore("sinkhole")
 }
 
-func (a *App) loadSinkhole() {
-	m := map[string][]SinkDest{}
-	json.Unmarshal([]byte(a.st.Setting("sinkhole")), &m)
-	if m == nil {
-		m = map[string][]SinkDest{}
-	}
-	a.mu.Lock()
-	a.more.Sinkhole = m
-	a.mu.Unlock()
-}
-
 // handleSinkhole adds or removes one destination of a device: POST {ip, dest, remove}.
 func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	if a.sink == nil {
@@ -315,6 +378,9 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dest, err := parseSinkDest(req.Dest)
+	if err == nil && !req.Remove {
+		err = a.sinkDestAllowed(dest)
+	}
 	if err != nil {
 		jsonErr(w, 400, err.Error())
 		return
@@ -342,7 +408,8 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.Lock()
-	ds := a.more.Sinkhole[ip]
+	old, had := a.more.Sinkhole[ip]
+	ds := append([]SinkDest(nil), old...)
 	idx := -1
 	for i, d := range ds {
 		if d.Dest == dest {
@@ -362,11 +429,23 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	if err := a.sinkSync(ctx, ip); err != nil {
-		a.loadSinkhole()        // back to what was saved
-		_ = a.sinkSync(ctx, ip) // and undo what was created on OPNsense
-		jsonErr(w, 502, err.Error())
+		a.mu.Lock() // back to what it was, for this device only
+		if had {
+			a.more.Sinkhole[ip] = old
+		} else {
+			delete(a.more.Sinkhole, ip)
+		}
+		a.mu.Unlock()
+		msg := err.Error()
+		if cerr := a.sinkSync(ctx, ip); cerr != nil { // and undo what was created on OPNsense
+			a.sinkMark(ip)
+			msg += fmt.Sprintf("; cleanup failed too (%v): check aliases %s and %s, and the NAT rules \"fwdash: sinkhole %s\"", cerr, sinkAliasName(ip), sinkDNSAliasName(ip), ip)
+			log.Printf("sinkhole: %s", msg)
+		}
+		jsonErr(w, 502, msg)
 		return
 	}
+	delete(a.sinkDirty, ip)
 	a.saveSinkhole()
 	if !req.Remove {
 		a.sinkKillStates(ctx, ip, []string{dest})
@@ -381,8 +460,17 @@ func (a *App) handleSinkSetup(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 404, "sinkhole is off")
 		return
 	}
+	ipq := net.ParseIP(r.URL.Query().Get("ip"))
+	if ipq == nil || ipq.To4() == nil || !isPrivate(ipq) {
+		jsonErr(w, 400, "give a device's LAN IPv4 address")
+		return
+	}
 	if d := r.URL.Query().Get("dest"); d != "" { // check the input before asking to set anything up
-		if _, err := parseSinkDest(d); err != nil {
+		d, err := parseSinkDest(d)
+		if err == nil {
+			err = a.sinkDestAllowed(d)
+		}
+		if err != nil {
 			jsonErr(w, 400, err.Error())
 			return
 		}
@@ -403,25 +491,96 @@ func (a *App) handleSinkSetup(w http.ResponseWriter, r *http.Request) {
 	for _, d := range snat {
 		hasReturn = hasReturn || d == sinkReturnDesc
 	}
-	ip := r.URL.Query().Get("ip")
+	ip := ipq.String()
 	writeJSON(w, map[string]any{"snatMode": mode, "snatOK": mode == "hybrid" || mode == "advanced", "returnPath": hasReturn,
 		"alias": sinkAliasName(ip), "deviceIf": a.ifaceKeyOf(ip), "sinkIf": a.ifaceKeyOf(a.sink.IP), "sink": fmt.Sprintf("%s:%d", a.sink.IP, a.sink.Port)})
 }
 
 // sinkApplyLearned puts newly learned addresses in the devices' aliases and
-// closes the devices' open connections to them.
-func (a *App) sinkApplyLearned(learned map[string][]string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
+// closes the devices' open connections to them. A device whose sync fails is
+// retried every minute.
+func (a *App) sinkApplyLearned(parent context.Context, learned map[string][]string) {
+	if parent == nil {
+		parent = context.Background()
+	}
 	aliasMu.Lock()
 	defer aliasMu.Unlock()
+	ctx, cancel := context.WithTimeout(parent, 60*time.Second) // after the lock: waiting for it does not eat the time
+	defer cancel()
 	for ip, addrs := range learned {
 		if err := a.sinkSync(ctx, ip); err != nil {
-			log.Printf("sinkhole: learned %v for %s, but updating OPNsense failed: %v", addrs, ip, err)
-			continue // stays stored; the next change or learned address syncs it again
+			a.sinkMark(ip)
+			log.Printf("sinkhole: learned %v for %s, updating OPNsense failed (retrying every minute): %v", addrs, ip, err)
+			continue
 		}
+		delete(a.sinkDirty, ip)
 		a.sinkKillStates(ctx, ip, addrs)
 		log.Printf("sinkhole: learned %v for %s", addrs, ip)
 	}
 	a.saveSinkhole()
+}
+
+// sinkMark asks for a device's objects to be synced again. Caller holds aliasMu.
+func (a *App) sinkMark(ip string) {
+	if a.sinkDirty == nil {
+		a.sinkDirty = map[string]bool{}
+	}
+	a.sinkDirty[ip] = true
+}
+
+// sinkMarkAll queues every configured device, to compare with OPNsense after a start.
+func (a *App) sinkMarkAll() {
+	aliasMu.Lock()
+	defer aliasMu.Unlock()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for ip := range a.more.Sinkhole {
+		a.sinkMark(ip)
+	}
+}
+
+// sinkRetry syncs the devices whose last sync failed.
+func (a *App) sinkRetry(ctx context.Context) error {
+	aliasMu.Lock()
+	defer aliasMu.Unlock()
+	var last error
+	for ip := range a.sinkDirty {
+		if err := a.sinkSync(ctx, ip); err != nil {
+			last = fmt.Errorf("sinkhole %s: %v", ip, err)
+			continue
+		}
+		delete(a.sinkDirty, ip)
+	}
+	return last
+}
+
+// sinkDestAllowed refuses destinations that would cut the device off from its
+// own network services or catch nearly everything.
+func (a *App) sinkDestAllowed(dest string) error {
+	if isDomainDest(dest) {
+		return nil
+	}
+	ip, n, err := net.ParseCIDR(dest)
+	if err != nil {
+		ip = net.ParseIP(dest)
+	}
+	if n != nil {
+		if ones, _ := n.Mask.Size(); ones < 8 {
+			return fmt.Errorf("%s is too broad: use a network of /8 or smaller", dest)
+		}
+	}
+	if ip.IsUnspecified() || ip.IsMulticast() || ip.Equal(net.IPv4bcast) {
+		return fmt.Errorf("%s is not an address a server has", dest)
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for f := range a.fwIPs {
+		if fi := net.ParseIP(f); fi != nil && (f == dest || n != nil && n.Contains(fi)) {
+			return fmt.Errorf("%s is the firewall itself: the device would lose DNS and its gateway", dest)
+		}
+	}
+	if s := net.ParseIP(a.sink.IP); dest == a.sink.IP || n != nil && n.Contains(s) {
+		return fmt.Errorf("%s holds the sink itself", dest)
+	}
+	return nil
 }

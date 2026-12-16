@@ -22,8 +22,12 @@ type fakeNAT struct {
 	dnat    []map[string]any            // rows: uuid, descr
 	snat    []map[string]any            // rows: uuid, description
 	mode    string
-	refuse  string // path that answers "failed"
+	refuse  string // path prefix that answers "failed"
 	states  []map[string]any
+	stored  map[string]map[string]any // rule uuid -> saved rule
+	drop    string                    // field the fake silently drops on save (like an unknown key)
+	refuse2 string                    // a second path prefix that answers "failed"
+	n       int
 }
 
 func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +40,7 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(b, &body)
 		f.bodies[p] = append(f.bodies[p], body)
 	}
-	if p == f.refuse {
+	if f.refuse != "" && strings.HasPrefix(p, f.refuse) || f.refuse2 != "" && strings.HasPrefix(p, f.refuse2) {
 		w.Write([]byte(`{"result":"failed","validations":{"rule.target":"bad"}}`))
 		return
 	}
@@ -62,10 +66,27 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"result":"deleted"}`))
 	case p == "/api/firewall/d_nat/search_rule":
 		json.NewEncoder(w).Encode(map[string]any{"rows": f.dnat})
-	case p == "/api/firewall/d_nat/add_rule":
+	case p == "/api/firewall/d_nat/add_rule" || p == "/api/firewall/source_nat/add_rule":
 		rule := body["rule"].(map[string]any)
-		f.dnat = append(f.dnat, map[string]any{"uuid": "d" + string(rune('0'+len(f.dnat))), "descr": rule["descr"]})
-		w.Write([]byte(`{"result":"saved"}`))
+		delete(rule, f.drop)
+		f.n++
+		u := "r" + itoa(f.n)
+		f.stored[u] = rule
+		if strings.Contains(p, "d_nat") {
+			f.dnat = append(f.dnat, map[string]any{"uuid": u, "descr": rule["descr"]})
+		} else {
+			f.snat = append(f.snat, map[string]any{"uuid": u, "description": rule["description"]})
+		}
+		json.NewEncoder(w).Encode(map[string]string{"result": "saved", "uuid": u})
+	case strings.HasPrefix(p, "/api/firewall/d_nat/get_rule/") || strings.HasPrefix(p, "/api/firewall/source_nat/get_rule/"):
+		rule := map[string]any{}
+		for k, v := range f.stored[p[strings.LastIndex(p, "/")+1:]] {
+			rule[k] = v
+		}
+		if v, ok := rule["pass"].(string); ok { // OPNsense answers option fields as {key: {selected}}
+			rule["pass"] = map[string]any{"": map[string]int{"selected": 0}, "pass": map[string]int{"selected": b2i(v == "pass")}, "rule": map[string]int{"selected": 0}}
+		}
+		json.NewEncoder(w).Encode(map[string]any{"rule": rule})
 	case strings.HasPrefix(p, "/api/firewall/d_nat/del_rule/"):
 		f.dnat = without(f.dnat, strings.TrimPrefix(p, "/api/firewall/d_nat/del_rule/"))
 		w.Write([]byte(`{"result":"deleted"}`))
@@ -81,10 +102,6 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"filter": map[string]any{"general": map[string]any{"snat_mode": modes}}})
 	case p == "/api/firewall/source_nat/search_rule":
 		json.NewEncoder(w).Encode(map[string]any{"rows": f.snat})
-	case p == "/api/firewall/source_nat/add_rule":
-		rule := body["rule"].(map[string]any)
-		f.snat = append(f.snat, map[string]any{"uuid": "s1", "description": rule["description"]})
-		w.Write([]byte(`{"result":"saved"}`))
 	case strings.HasPrefix(p, "/api/firewall/source_nat/del_rule/"):
 		f.snat = without(f.snat, strings.TrimPrefix(p, "/api/firewall/source_nat/del_rule/"))
 		w.Write([]byte(`{"result":"deleted"}`))
@@ -93,6 +110,13 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.Write([]byte(`{"status":"ok","result":"ok"}`))
 	}
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func without(rows []map[string]any, uuid string) []map[string]any {
@@ -118,7 +142,7 @@ func (f *fakeNAT) count(call string) int {
 }
 
 func sinkTestApp(t *testing.T) (*App, *fakeNAT) {
-	f := &fakeNAT{bodies: map[string][]map[string]any{}, aliases: map[string]string{}, mode: "hybrid"}
+	f := &fakeNAT{bodies: map[string][]map[string]any{}, aliases: map[string]string{}, mode: "hybrid", stored: map[string]map[string]any{}}
 	srv := httptest.NewServer(http.HandlerFunc(f.handler))
 	t.Cleanup(srv.Close)
 	a, _ := newTestApp(t)
@@ -151,12 +175,17 @@ func TestSinkholeFirstDestCreatesObjects(t *testing.T) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 	al := f.bodies["/api/firewall/alias/add_item"]
-	if len(al) != 1 {
+	if len(al) != 2 {
 		t.Fatalf("alias adds: %v", f.calls)
 	}
-	alias := al[0]["alias"].(map[string]any)
-	if alias["name"] != "fwdash_sink_10_20_0_50" || alias["type"] != "host" || alias["content"] != "203.0.113.9" {
-		t.Errorf("alias %v", alias)
+	// the domains' alias first (type host: networks are refused there), then the
+	// one the rules use (type network: domain names are refused there) holding it
+	dns, main := al[0]["alias"].(map[string]any), al[1]["alias"].(map[string]any)
+	if dns["name"] != "fwdash_sink_10_20_0_50_dns" || dns["type"] != "host" || dns["content"] != "" {
+		t.Errorf("domains alias %v", dns)
+	}
+	if main["name"] != "fwdash_sink_10_20_0_50" || main["type"] != "network" || main["content"] != "203.0.113.9\nfwdash_sink_10_20_0_50_dns" {
+		t.Errorf("alias %v", main)
 	}
 	rules := f.bodies["/api/firewall/d_nat/add_rule"]
 	if len(rules) != 2 {
@@ -205,16 +234,23 @@ func TestSinkholeFirstDestCreatesObjects(t *testing.T) {
 	if w := postSink(a, `{"ip":"10.20.0.50","dest":"Example.com"}`); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if len(f.bodies["/api/firewall/d_nat/add_rule"]) != 2 || len(f.bodies["/api/firewall/source_nat/add_rule"]) != 1 || len(f.bodies["/api/firewall/alias/add_item"]) != 1 {
+	if len(f.bodies["/api/firewall/d_nat/add_rule"]) != 2 || len(f.bodies["/api/firewall/source_nat/add_rule"]) != 1 || len(f.bodies["/api/firewall/alias/add_item"]) != 2 {
 		t.Errorf("objects created again: %v", f.calls)
 	}
-	set := f.bodies["/api/firewall/alias/set_item/alias-fwdash_sink_10_20_0_50"]
-	if len(set) != 1 || set[0]["alias"].(map[string]any)["content"] != "203.0.113.9\nexample.com" {
-		t.Errorf("alias update %v", set)
+	set := f.bodies["/api/firewall/alias/set_item/alias-fwdash_sink_10_20_0_50_dns"]
+	if len(set) != 1 || set[0]["alias"].(map[string]any)["content"] != "example.com" {
+		t.Errorf("domains alias update %v", set)
+	}
+	// with a network too: it goes in the network alias
+	postSink(a, `{"ip":"10.20.0.50","dest":"198.18.0.0/15"}`)
+	set = f.bodies["/api/firewall/alias/set_item/alias-fwdash_sink_10_20_0_50"]
+	if len(set) == 0 || set[len(set)-1]["alias"].(map[string]any)["content"] != "198.18.0.0/15\n203.0.113.9\nfwdash_sink_10_20_0_50_dns" {
+		t.Errorf("network alias update %v", set)
 	}
 	// the same destination again: one entry
+	postSink(a, `{"ip":"10.20.0.50","dest":"198.18.0.0/15"}`)
 	postSink(a, `{"ip":"10.20.0.50","dest":"example.com."}`)
-	if n := len(a.more.Sinkhole["10.20.0.50"]); n != 2 {
+	if n := len(a.more.Sinkhole["10.20.0.50"]); n != 3 {
 		t.Errorf("%d destinations", n)
 	}
 }
@@ -295,5 +331,87 @@ func TestSinkSetupChecksDestFirst(t *testing.T) {
 	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=10.20.0.50&dest=example.com", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deviceIf":"opt2"`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// I2: a rule OPNsense saved without the tag would rewrite all traffic to the docker host
+func TestSinkholeRuleSavedWithoutTagIsRemoved(t *testing.T) {
+	for _, field := range []string{"tagged", "tag", "pass"} {
+		a, f := sinkTestApp(t)
+		f.drop = field
+		w := postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9"}`)
+		if w.Code != 502 || !strings.Contains(w.Body.String(), field) {
+			t.Fatalf("%s: %d %s", field, w.Code, w.Body)
+		}
+		if len(f.dnat) != 0 || len(f.snat) != 0 || len(f.aliases) != 0 {
+			t.Errorf("%s: left dnat %v snat %v aliases %v", field, f.dnat, f.snat, f.aliases)
+		}
+	}
+}
+
+// I3: an address learned while OPNsense fails is retried, not forgotten
+func TestSinkLearnedRetriedAfterFailure(t *testing.T) {
+	a, f := sinkTestApp(t)
+	postSink(a, `{"ip":"10.20.0.50","dest":"example.com"}`)
+	f.refuse = "/api/firewall/alias/set_item/"
+	a.mu.Lock()
+	a.more.Sinkhole["10.20.0.50"][0].Learned = []string{"203.0.113.77"}
+	a.mu.Unlock()
+	a.sinkApplyLearned(context.Background(), map[string][]string{"10.20.0.50": {"203.0.113.77"}})
+	if !a.sinkDirty["10.20.0.50"] {
+		t.Fatal("failed sync not marked for retry")
+	}
+	f.refuse = ""
+	a.sinkRetry(context.Background())
+	set := f.bodies["/api/firewall/alias/set_item/alias-fwdash_sink_10_20_0_50"]
+	if len(a.sinkDirty) != 0 || len(set) == 0 || !strings.Contains(set[len(set)-1]["alias"].(map[string]any)["content"].(string), "203.0.113.77") {
+		t.Fatalf("not retried: dirty %v, sets %v", a.sinkDirty, set)
+	}
+}
+
+// I4: a refused change rolls back only that device, not another's unsaved learned addresses
+func TestSinkholeRollbackKeepsOtherDevices(t *testing.T) {
+	a, f := sinkTestApp(t)
+	postSink(a, `{"ip":"192.168.10.60","dest":"example.com"}`)
+	a.mu.Lock()
+	a.more.Sinkhole["192.168.10.60"][0].Learned = []string{"203.0.113.77"} // learned, not saved yet
+	a.mu.Unlock()
+	f.refuse = "/api/firewall/d_nat/add_rule"
+	if w := postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9"}`); w.Code != 502 {
+		t.Fatalf("%d", w.Code)
+	}
+	if l := a.more.Sinkhole["192.168.10.60"][0].Learned; len(l) != 1 {
+		t.Fatalf("other device lost its learned address: %+v", a.more.Sinkhole)
+	}
+	if _, ok := a.more.Sinkhole["10.20.0.50"]; ok {
+		t.Fatal("refused device kept")
+	}
+}
+
+// a cleanup that fails too is reported, so leftovers can be found
+func TestSinkholeFailedCleanupIsReported(t *testing.T) {
+	a, f := sinkTestApp(t)
+	f.refuse, f.refuse2 = "/api/firewall/d_nat/add_rule", "/api/firewall/alias/del_item/"
+	w := postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9"}`)
+	if w.Code != 502 || !strings.Contains(w.Body.String(), "cleanup failed") || !strings.Contains(w.Body.String(), "fwdash_sink_10_20_0_50") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}
+
+// destinations that would break the device or catch everything
+func TestSinkholeRefusesOwnAndBroadDests(t *testing.T) {
+	a, f := sinkTestApp(t)
+	for _, d := range []string{"192.168.10.1", "192.168.10.5", "0.0.0.0/0", "10.0.0.0/7", "224.0.0.1", "255.255.255.255", "0.0.0.0"} {
+		if w := postSink(a, `{"ip":"10.20.0.50","dest":"`+d+`"}`); w.Code != 400 {
+			t.Errorf("%s: %d %s", d, w.Code, w.Body)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("called OPNsense: %v", f.calls)
+	}
+	w := httptest.NewRecorder()
+	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=nonsense&dest=example.com", nil))
+	if w.Code != 400 {
+		t.Errorf("setup with a bad ip: %d", w.Code)
 	}
 }
