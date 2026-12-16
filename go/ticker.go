@@ -196,7 +196,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"dnsClients": a.domains.usingUnbound(),
 		"dnsBypass":  bypass,
 		"dnsServers": a.dnsServers,
-		"sink":       a.sink != nil,
+		"sink":       a.sinkIP(),
 	})
 }
 

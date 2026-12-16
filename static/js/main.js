@@ -121,6 +121,7 @@ function connect() {
   on('services', (v) => { S.more.services = v || []; mark('services'); });
   on('ifhealth', (v) => { Object.assign(S.more, { ifHealth: v.ifs || [], pools: v.pools || [], temps: v.temps || [] }); mark('net'); });
   on('paused', (v) => { S.more.paused = v || {}; mark('devices'); });
+  on('sinkhole', (v) => { S.more.sinkhole = v || {}; mark('devices'); });
   on('customRules', (v) => { S.more.customRules = v || []; });
   on('limits', (v) => { S.more.limits = v || {}; loadMonth(); });
   on('wgQuiet', (v) => { S.more.wgQuiet = v || {}; mark('wg'); });
@@ -140,11 +141,11 @@ async function boot() {
       devices: s.devices || [], names: s.names || {}, streams: s.streams || {}, lastData: Date.now(),
       crowdsec: s.crowdsec || {}, rules: s.rules || [], firmware: s.firmware || {}, audit: s.audit || {}, selfAudit: s.selfAudit || {}, configs: s.configs || [],
       muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [], dnsServers: s.dnsServers || {},
-      zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
+      sink: s.sink || '', zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
     });
     if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
     Object.assign(S.more, s.more || {});
-    S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {};
+    S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {}; S.more.sinkhole ||= {};
   } catch (e) {
     $('#conn').className = 'pill bad'; $('#conn').textContent = 'Cannot reach fwdash backend';
   }

@@ -424,6 +424,7 @@ table.mt .spark{width:90px;height:18px;vertical-align:middle;margin-left:6px}
   table.log td.empty{grid-column:1/-1;white-space:normal}
 }
 .new.dnssrv{background:#0c4a6e;color:#7dd3fc}
+.new.sinked{background:#3b0764;color:#d8b4fe}
 /* a list that takes the height its row gives it (the neighbour's), at least
    min-height, without its own length stretching the row */
 .fillbox{position:relative;flex:1 1 auto;min-height:460px}.fillbox.short{min-height:300px}

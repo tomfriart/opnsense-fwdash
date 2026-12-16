@@ -283,3 +283,17 @@ func TestSinkholeRefusesFirewallAndPublicIP(t *testing.T) {
 		t.Errorf("sink off: %d", w.Code)
 	}
 }
+
+func TestSinkSetupChecksDestFirst(t *testing.T) {
+	a, _ := sinkTestApp(t)
+	w := httptest.NewRecorder()
+	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=10.20.0.50&dest=2001:db8::1", nil))
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "IPv6 is not supported") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	w = httptest.NewRecorder()
+	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=10.20.0.50&dest=example.com", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deviceIf":"opt2"`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+}

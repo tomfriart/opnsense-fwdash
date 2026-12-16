@@ -381,6 +381,12 @@ func (a *App) handleSinkSetup(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 404, "sinkhole is off")
 		return
 	}
+	if d := r.URL.Query().Get("dest"); d != "" { // check the input before asking to set anything up
+		if _, err := parseSinkDest(d); err != nil {
+			jsonErr(w, 400, err.Error())
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	mode, err := a.snatMode(ctx)

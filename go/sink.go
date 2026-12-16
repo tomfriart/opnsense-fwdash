@@ -119,3 +119,11 @@ func sinkConn(c net.Conn) {
 		}
 	}
 }
+
+// sinkIP is the sink's address for the page, "" when the sinkhole is off.
+func (a *App) sinkIP() string {
+	if a.sink == nil {
+		return ""
+	}
+	return a.sink.IP
+}

@@ -1,4 +1,4 @@
-// Devices: the table, the device drawer, pausing, live connections, pause schedules and watching.
+// Devices: the table, the device drawer, pausing, the sinkhole, live connections, pause schedules and watching.
 import { $, esc, num, fmtBps, fmtBytes, hms, ago, api, post, hm } from './util.js';
 import { S, R, mark, nameOf, ccName } from './state.js';
 import { openDrawer, closeDrawer, closeBtn, msg, confirmBox, BELL_ON } from './ui.js';
@@ -15,6 +15,7 @@ R.devices = () => {
     const dev = d.find((y) => y.ip === x.ip);
     return (x.ip in paused ? '<span class="new paused">PAUSED</span>'
       : x.ip in sched ? `<span class="new paused" title="Paused by a schedule until ${esc(hm(sched[x.ip]))}">SCHEDULED</span>` : '')
+      + ((S.more.sinkhole || {})[x.ip] ? `<span class="new sinked" title="Traffic to ${num(S.more.sinkhole[x.ip].length)} destination(s) goes to fwdash’s fake server. Open the device for details.">SINKHOLED</span>` : '')
       + (dev && watch[dev.mac] ? `<span class="watched" title="Watched: you get a notification when it goes offline or comes back">${BELL_ON}</span>` : '')
       + ((S.dnsServers || {})[x.ip] ? '<span class="new dnssrv" title="An AdGuard Home server from the fwdash settings: it asks the internet for DNS on behalf of your devices.">DNS SERVER</span>' : '')
       + (ownDNS.has(x.ip) ? '<span class="new dnsown" title="Asks an outside DNS server directly, past your firewall’s DNS. Open the device for details.">OWN DNS</span>' : '');
@@ -80,6 +81,7 @@ function renderDevice(d, ipd, note) {
   $('#connBtn').onclick = () => loadConns(ip);
   $('#resumeBtn')?.addEventListener('click', () => doPause(ip, 0, true));
   $('#pauseBox').querySelectorAll('[data-pause]').forEach((b) => { b.onclick = () => doPause(ip, +b.dataset.pause, false); });
+  if (S.sink) bindSink(ip);
   // the pause schedule and watching need the MAC address
   const mac = d.device?.mac;
   schedDev = mac ? { ip, mac } : null;
@@ -131,10 +133,49 @@ function pauseSection(d) {
       : `<div class="small muted" style="margin-bottom:8px">Block this device from the internet for a while. It can still reach your local network.</div>
         <div class="chips">${[[30, '30 min'], [60, '1 hour'], [180, '3 hours'], [0, 'Until I resume']].map(([v, l]) => `<button type="button" class="btn" data-pause="${v}">${l}</button>`).join('')}</div>`}
       <div id="pauseMsg"></div></div>
+    ${S.sink ? `<div class="pausebox" id="sinkBox">${sinkInner(ip)}</div>` : ''}
     ${mac ? `<div class="pausebox" id="schedBox"></div>
     <label class="watchline"><input type="checkbox" id="watchIn"${(S.more.watch || {})[mac] ? ' checked' : ''}> Notify me when this device goes offline or comes back
       <span class="muted small">noticed after 3 to 20 minutes, when OPNsense forgets the device</span></label><div id="watchMsg"></div>` : ''}
     <div><div class="head" style="margin-bottom:6px"><h2 style="font-size:14px">Live connections</h2><button type="button" class="btn small" id="connBtn">Show</button></div><div id="conns"></div></div>`;
+}
+// --------------- sinkhole ---------------
+const v4 = (s) => s.split('.').reduce((n, x) => n * 256 + (+x), 0);
+// does a log address belong to a destination (address or network; domains go by their learned addresses)
+function sinkHit(addr, d) {
+  const inNet = (a, cidr) => { const [net, bits] = cidr.split('/'), w = 2 ** (32 - bits); return Math.floor(v4(a) / w) === Math.floor(v4(net) / w); };
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(addr)) return false;
+  if (d.dest.includes('/')) return inNet(addr, d.dest);
+  return addr === d.dest || (d.learned || []).includes(addr);
+}
+function sinkInner(ip) {
+  const ds = S.more.sinkhole?.[ip] || [];
+  const last = (d) => { const e = (S.fw || []).filter((x) => x.src === ip && sinkHit(x.dst, d)).reduce((m, x) => Math.max(m, x.ts), 0); return e ? 'last hit ' + ago(e) : 'no hits in the live log'; };
+  return `<h2 style="margin-bottom:6px;font-size:14px">Sinkhole</h2>
+    <div class="small muted" style="margin-bottom:8px;line-height:1.5">Traffic from this device to these addresses goes to fwdash’s fake server instead, so the device thinks it got through. HTTPS will fail its certificate check.</div>
+    ${ds.length ? `<table class="mini-t">${ds.map((d) => `<tr><td><span class="mono small" style="overflow-wrap:anywhere">${esc(d.dest)}</span>${(d.learned || []).length ? `<div class="muted small mono" style="overflow-wrap:anywhere">${(d.learned || []).map(esc).join(', ')}</div>` : ''}</td>
+      <td class="muted small">${last(d)}</td><td><button type="button" class="btn small" data-unsink="${esc(d.dest)}">Remove</button></td></tr>`).join('')}</table>` : ''}
+    <form id="sinkForm" style="display:flex;gap:6px;margin-top:8px"><input type="text" id="sinkIn" placeholder="IP, network or domain" maxlength="253" autocomplete="off" spellcheck="false" aria-label="Destination to sinkhole" style="flex:1;min-width:0"><button class="btn" type="submit">Add</button></form>
+    <div id="sinkMsg"></div>`;
+}
+function bindSink(ip) {
+  const box = $('#sinkBox');
+  box.querySelectorAll('[data-unsink]').forEach((b) => { b.onclick = () => doSink(ip, b.dataset.unsink, true); });
+  $('#sinkForm').onsubmit = (e) => { e.preventDefault(); const v = $('#sinkIn').value.trim(); if (v) doSink(ip, v, false); };
+}
+async function doSink(ip, dest, remove) {
+  const box = $('#sinkBox');
+  try {
+    if (!remove && !(S.more.sinkhole?.[ip] || []).length) {
+      const st = await api('/api/sinkhole/setup?ip=' + encodeURIComponent(ip) + '&dest=' + encodeURIComponent(dest));
+      if (!st.snatOK) { msg($('#sinkMsg'), false, 'Outbound NAT is automatic: switch it to hybrid in Firewall → NAT → Outbound first.'); return; }
+      const ok = await confirmBox(box, 'Set up the sinkhole for this device?', `fwdash adds to OPNsense:<br>• alias <span class="mono">${esc(st.alias)}</span> (this device’s destinations)<br>• two port forwards on <b>${esc(st.deviceIf)}</b>: this device’s TCP/UDP (any port) and ping to that alias go to <span class="mono">${esc(st.sink)}</span>${st.returnPath ? '' : `<br>• one outbound NAT rule on <b>${esc(st.sinkIf)}</b>, so the fake server’s replies go back through the firewall`}<br><br>Applying also applies any other unapplied firewall and NAT changes pending in OPNsense. Removing the last destination deletes them again.`, 'Set up and add');
+      if (!ok) return;
+    }
+    msg($('#sinkMsg'), true, remove ? 'Removing…' : 'Adding…');
+    await post('/api/sinkhole', { ip, dest, remove });
+    openIP(ip);
+  } catch (err) { msg($('#sinkMsg'), false, err.message); }
 }
 // first use: create the alias and rule on OPNsense after the user agrees
 async function ensurePauseSetup(box, msgEl, okLabel) {
