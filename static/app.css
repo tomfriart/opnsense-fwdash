@@ -71,6 +71,8 @@ td{padding:6px 10px;border-top:1px solid var(--line);white-space:nowrap}
 table.log{min-width:1000px}
 table.log tbody{font-family:var(--mono);font-size:12.5px}
 table.log td.rule{font-family:Inter,system-ui,sans-serif;color:var(--soft);min-width:240px;max-width:360px;overflow:hidden;text-overflow:ellipsis}
+.rulel{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.rulel:hover{color:var(--text);text-decoration:line-through;text-decoration-color:#64748b}
 .log-wrap{max-height:520px;overflow-y:auto}
 .act{display:inline-block;min-width:46px;text-align:center;padding:2px 6px;border-radius:4px;font:600 11px Inter,sans-serif}
 .act.block{background:var(--blockbg);color:#fda4af}.act.pass{background:var(--passbg);color:var(--pass)}

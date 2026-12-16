@@ -197,6 +197,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"dnsBypass":  bypass,
 		"dnsServers": a.dnsServers,
 		"sink":       a.sinkIP(),
+		"keepDays":   a.st.keepDays(),
 	})
 }
 

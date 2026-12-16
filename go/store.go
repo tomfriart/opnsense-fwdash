@@ -409,3 +409,6 @@ func addColumn(db *sql.DB, table, col, typ string) error {
 	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + typ)
 	return err
 }
+
+// keepDays is how many days the full log is kept (RETENTION_DAYS).
+func (s *Store) keepDays() int { return int(s.retention.Hours() / 24) }

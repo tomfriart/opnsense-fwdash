@@ -761,9 +761,14 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.Long = long
 	from, to := q.span()
 	act, ifc, text, cc := q.f("action"), q.f("iface"), q.f("q"), strings.ToUpper(q.f("cc"))
-	own := q.f("own") // "show": also the passes to and from OPNsense itself
+	own := q.f("own")   // "show": also the passes to and from OPNsense itself
+	hide := q.f("hide") // a rule whose entries are left out
 	where := ` FROM fw WHERE ts>=? AND ts<?`
 	args := []any{from, to}
+	if hide != "" {
+		where += ` AND rule<>?`
+		args = append(args, hide)
+	}
 	if own != "show" {
 		own = ""
 		a.mu.RLock()
@@ -802,6 +807,16 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		args = append(args, l, l, l, l, text, text)
 	}
 	ifOpts := [][2]string{{"", "All"}}
+	ruleOpts := [][2]string{{"", "None"}}
+	if rows, err := a.st.db.QueryContext(ctx, `SELECT rule, COUNT(*) n FROM fw WHERE ts>=? AND ts<? AND rule<>'' GROUP BY rule ORDER BY n DESC LIMIT 100`, from, to); err == nil {
+		for rows.Next() {
+			var rl string
+			var n int64
+			rows.Scan(&rl, &n)
+			ruleOpts = append(ruleOpts, [2]string{rl, rl + " (" + fmtNum(n) + ")"})
+		}
+		rows.Close()
+	}
 	if rows, err := a.st.db.QueryContext(ctx, `SELECT DISTINCT iface FROM fw WHERE ts>=? AND ts<? ORDER BY iface LIMIT 64`, from, to); err == nil {
 		for rows.Next() {
 			var s string
@@ -817,6 +832,7 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		{Key: "cc", Label: "Country", Type: "text", Value: cc},
 		{Key: "q", Label: "Search", Type: "text", Value: text},
 		{Key: "own", Label: "OPNsense's own passes", Type: "select", Value: own, Options: [][2]string{{"", "Hidden"}, {"show", "Shown"}}},
+		{Key: "hide", Label: "Hide rule", Type: "select", Value: hide, Options: ruleOpts},
 	}
 	var n, nb, np, nsrc, nport int64
 	a.st.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0), COUNT(DISTINCT src), COUNT(DISTINCT dport)`+where, args...).Scan(&n, &nb, &np, &nsrc, &nport)
@@ -833,6 +849,10 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 	if long {
 		w := ` FROM fw_h WHERE ts>=? AND ts<?`
 		la := []any{from, to}
+		if hide != "" {
+			w += ` AND rule<>?`
+			la = append(la, hide)
+		}
 		if act != "" {
 			w += ` AND action=?`
 			la = append(la, act)

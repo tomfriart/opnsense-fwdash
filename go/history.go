@@ -214,6 +214,10 @@ func (a *App) handleHistory(w http.ResponseWriter, r *http.Request) {
 		fw[i], fw[j] = fw[j], fw[i]
 	}
 	out["fw"] = fw
+	var total int64 // the panel shows the newest 500: say how many there are
+	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fw WHERE ts>=?`, since).Scan(&total)
+	out["fwTotal"] = total
+	out["keepDays"] = a.st.keepDays()
 	ts := a.threatSet(ctx, since, long)
 	out["alerts"], out["alertCounts"] = ts.Alerts, ts.Counts
 	writeJSON(w, out)

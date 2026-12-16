@@ -115,3 +115,23 @@ func TestClientInternetShareStoredAndRead(t *testing.T) {
 		t.Fatalf("internet series missing (found %v, fallback %v)", found, old)
 	}
 }
+
+// the log in a history view shows the newest 500: say how many there are and how long they are kept
+func TestHistoryTellsLogLimits(t *testing.T) {
+	a, st := newTestApp(t)
+	now := time.Now()
+	for i := 0; i < 620; i++ {
+		st.db.Exec(`INSERT INTO fw VALUES(?,?,?,?,?,?,?,?,?,?,?)`, now.Add(-time.Duration(i)*time.Second).UnixMilli(), "block", "WAN", "in", "tcp", "203.0.113.5", 4000, "192.0.2.9", 22, "r", "NL")
+	}
+	rec := httptest.NewRecorder()
+	a.handleHistory(rec, httptest.NewRequest("GET", "/api/history?range=24h", nil))
+	var out struct {
+		Fw       []FwEvent `json:"fw"`
+		FwTotal  int64     `json:"fwTotal"`
+		KeepDays int       `json:"keepDays"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &out)
+	if len(out.Fw) != 500 || out.FwTotal != 620 || out.KeepDays != 7 {
+		t.Fatalf("rows %d total %d keep %d", len(out.Fw), out.FwTotal, out.KeepDays)
+	}
+}

@@ -22,22 +22,31 @@ const ipCell = (ip, port, cc) => `${cc && cc !== 'LAN' ? `<span class="cc">${esc
 
 R.log = () => {
   const all = (fwRows() || []).filter(matchFw);
-  const rows = S.hideOwn ? all.filter((e) => !ownPass(e)) : all;
-  const hidden = all.length - rows.length;
+  const byRule = all.filter((e) => !S.hideRules.includes(e.rule));
+  const ruleHidden = all.length - byRule.length;
+  const rows = S.hideOwn ? byRule.filter((e) => !ownPass(e)) : byRule;
+  const hidden = byRule.length - rows.length;
   const show = rows.slice(-300).reverse();
   $('#logBody').innerHTML = show.length ? show.map((e) => {
     const srcCC = e.srcCC || (!isPriv(e.src) && e.cc !== 'LAN' ? e.cc : '');
     const fresh = live() && !S.paused && S.freshKeys.has(e.ts + e.src + e.sport) ? ' class="fresh"' : '';
     return `<tr${fresh}><td class="muted">${hms(e.ts)}</td><td><span class="act ${esc(e.action)}">${esc(e.action.toUpperCase())}</span></td>
       <td>${esc(e.iface)}</td><td class="muted">${esc(e.dir)}</td><td>${esc(e.proto)}</td>
-      <td>${ipCell(e.src, e.sport, srcCC)}</td><td>${ipCell(e.dst, e.dport, '')}</td><td class="rule" title="${esc(e.rule)}">${esc(e.rule)}</td></tr>`;
-  }).join('') : `<tr><td colspan="8" class="empty">${hidden ? `Only OPNsense's own passes match (${num(hidden)}). Untick “Hide OPNsense's own passes” to see them.` : (fwRows() || []).length ? 'No entries match the filters.' : 'Waiting for firewall log entries… (only rules with “Log” ticked appear)'}</td></tr>`;
+      <td>${ipCell(e.src, e.sport, srcCC)}</td><td>${ipCell(e.dst, e.dport, '')}</td><td class="rule"><button type="button" class="rulel" data-hide-rule="${esc(e.rule)}" title="${esc(e.rule)}: click to hide this rule's entries">${esc(e.rule)}</button></td></tr>`;
+  }).join('') : `<tr><td colspan="8" class="empty">${ruleHidden && !byRule.length ? `All matching entries come from hidden rules (${num(ruleHidden)}).` : hidden ? `Only OPNsense's own passes match (${num(hidden)}). Untick “Hide OPNsense's own passes” to see them.` : (fwRows() || []).length ? 'No entries match the filters.' : 'Waiting for firewall log entries… (only rules with “Log” ticked appear)'}</td></tr>`;
   S.freshKeys.clear();
   let foot;
-  if (!live()) foot = `History · ${rangeLabel()} · latest ${num((S.hist?.fw || []).length)} entries in range`;
+  if (!live()) {
+    const h = S.hist || {}, got = (h.fw || []).length, total = h.fwTotal ?? got, oldest = got ? h.fw[0].ts : 0;
+    const days = { '30d': 30, '1y': 365 }[S.range] || 0;
+    foot = `History · ${rangeLabel()} · showing the newest ${num(show.length)} of ${num(total)} entries`
+      + (oldest && total > got ? ` (back to ${new Date(oldest).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })}); filters only search these, the full view (⤢) pages through all` : '')
+      + (days > (h.keepDays || S.keepDays) ? ` · the log keeps ${h.keepDays || S.keepDays} days (RETENTION_DAYS), older days only have hourly totals` : '');
+  }
   else if (S.paused) foot = `Paused · ${num(S.newWhilePaused)} new entries waiting`;
   else foot = `Live · ${num(rows.length)} of ${num(S.fw.length)} kept in memory match`;
-  $('#logFoot').textContent = foot + (hidden ? ` · ${num(hidden)} of OPNsense's own passes hidden` : '') + ' · click an IP for details';
+  $('#logFoot').textContent = foot + (ruleHidden ? ` · ${num(ruleHidden)} from hidden rules` : '') + (hidden ? ` · ${num(hidden)} of OPNsense's own passes hidden` : '') + ' · click an IP for details, a rule to hide it';
+  $('#ruleChips').innerHTML = S.hideRules.map((r) => `<button type="button" class="chip" data-show-rule="${esc(r)}" title="Show this rule's entries again">Hidden: ${esc(r || '(no label)')} ✕</button>`).join('');
   // interface filter options
   const sel = $('#ifFilter');
   const ifs = [...new Set((fwRows() || []).map((e) => e.iface))].sort();
@@ -57,6 +66,15 @@ $('#actFilter').addEventListener('click', (e) => {
   mark('log');
 });
 $('#ifFilter').addEventListener('change', (e) => { S.iface = e.target.value; mark('log'); });
+const saveHidden = () => { localStorage.setItem('fwdash.hideRules', JSON.stringify(S.hideRules)); mark('log'); };
+$('#logBody').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-hide-rule]');
+  if (b && !S.hideRules.includes(b.dataset.hideRule)) { S.hideRules = [...S.hideRules, b.dataset.hideRule]; saveHidden(); }
+});
+$('#ruleChips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-show-rule]');
+  if (b) { S.hideRules = S.hideRules.filter((r) => r !== b.dataset.showRule); saveHidden(); }
+});
 $('#hideOwn').checked = S.hideOwn;
 $('#hideOwn').addEventListener('change', (e) => {
   S.hideOwn = e.target.checked;

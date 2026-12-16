@@ -58,7 +58,7 @@ $('#pause').addEventListener('click', () => {
   mark('log');
 });
 R.note = () => {
-  $('#rangeNote').textContent = live() ? (S.lastData ? 'Updated ' + ago(S.lastData) : '') : (S.hist?.longFrom ? `History · ${rangeLabel()} · hourly totals since ${new Date(S.hist.longFrom).toLocaleDateString()}; the log and threats show the last 7 days` : `History · ${rangeLabel()} · stored ${S.hist ? 'up to 7 days' : ''}`);
+  $('#rangeNote').textContent = live() ? (S.lastData ? 'Updated ' + ago(S.lastData) : '') : (S.hist?.longFrom ? `History · ${rangeLabel()} · hourly totals since ${new Date(S.hist.longFrom).toLocaleDateString()}; the log and threats keep ${S.keepDays} days (RETENTION_DAYS)` : `History · ${rangeLabel()} · the log and threats keep ${S.keepDays} days (RETENTION_DAYS)`);
 };
 function renderAll() { mark('kpis', 'map', 'countries', 'log', 'tops', 'chart', 'threats', 'sankey', 'note', 'ccChip'); }
 
@@ -141,7 +141,7 @@ async function boot() {
       devices: s.devices || [], names: s.names || {}, streams: s.streams || {}, lastData: Date.now(),
       crowdsec: s.crowdsec || {}, rules: s.rules || [], firmware: s.firmware || {}, audit: s.audit || {}, selfAudit: s.selfAudit || {}, configs: s.configs || [],
       muted: s.muted || {}, fwIPs: Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {}), dnsClients: s.dnsClients || [], dnsServers: s.dnsServers || {},
-      sink: s.sink || '', zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
+      sink: s.sink || '', keepDays: s.keepDays || 7, zen: s.zenarmor || {}, dnsBypass: s.dnsBypass || [],
     });
     if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
     Object.assign(S.more, s.more || {});

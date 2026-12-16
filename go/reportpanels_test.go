@@ -262,3 +262,24 @@ func TestFirewallLogHidesFirewallsOwnPasses(t *testing.T) {
 		t.Fatalf("own=show: %d rows, want 40", n)
 	}
 }
+
+func TestFirewallLogHidesARule(t *testing.T) {
+	a, h := seedReportData(t)
+	a.st.db.Exec(`INSERT INTO fw VALUES(?,?,?,?,?,?,?,?,?,?,?)`, time.Now().Add(-time.Minute).UnixMilli(), "block", "WAN", "in", "udp", "203.0.113.5", 5000, "192.0.2.9", 53, "Noisy rule", "NL")
+	p := panelJSON(t, h, "/api/panel?id=fwlog&range=24h&own=show")
+	all := tableOf(p, "log").Total
+	if n := tableOf(panelJSON(t, h, "/api/panel?id=fwlog&range=24h&own=show&hide=Noisy+rule"), "log").Total; n != all-1 {
+		t.Fatalf("hide=Noisy rule: %d rows, want %d", n, all-1)
+	}
+	found := false
+	for _, f := range p.Filters {
+		if f.Key == "hide" {
+			for _, o := range f.Options {
+				found = found || o[0] == "Noisy rule"
+			}
+		}
+	}
+	if !found {
+		t.Fatal("no hide filter offering the rule")
+	}
+}
