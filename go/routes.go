@@ -79,6 +79,8 @@ func (a *App) moreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/rules/custom", a.handleCustomRules)
 	mux.HandleFunc("/api/pause/setup", a.handlePauseSetup)
 	mux.HandleFunc("/api/pause", a.handlePause)
+	mux.HandleFunc("/api/sinkhole/setup", a.handleSinkSetup)
+	mux.HandleFunc("/api/sinkhole", a.handleSinkhole)
 	mux.HandleFunc("/api/crowdsec/unban", a.handleUnban)
 	mux.HandleFunc("/api/geoip", a.handleGeoEdit)
 	mux.HandleFunc("/api/panels", a.handlePanels)

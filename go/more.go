@@ -59,7 +59,7 @@ func (a *App) loadMore() {
 	}
 	m.Sinkhole = map[string][]SinkDest{}
 	json.Unmarshal([]byte(a.st.Setting("sinkhole")), &m.Sinkhole)
-	if m.Sinkhole == nil {
+	if m.Sinkhole == nil { // a stored "null"
 		m.Sinkhole = map[string][]SinkDest{}
 	}
 	a.compileRules()
