@@ -59,9 +59,11 @@ services:
       # when building yourself: serve the page from this folder, so edits need no rebuild
       # - ./static:/static:ro
     # Unraid only: icon and WebUI link on the Docker page
+    # The image already sets the Unraid icon (from GitHub). On Unraid you can add the WebUI link,
+    # or serve the icon from fwdash itself if the Unraid server has no internet:
     # labels:
-    #   net.unraid.docker.icon: "http://<docker-host>:8084/icons/icon-512.png"
     #   net.unraid.docker.webui: "http://<docker-host>:8084/"
+    #   net.unraid.docker.icon: "http://<docker-host>:8084/icons/icon-512.png"
     logging:
       driver: json-file
       options:

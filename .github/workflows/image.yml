@@ -55,7 +55,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ env.RELEASE == 'true' }}
           tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
+          # net.unraid.docker.icon: the Unraid Docker page shows this icon without any setup
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            net.unraid.docker.icon=https://raw.githubusercontent.com/${{ github.repository }}/${{ github.ref_name }}/static/icons/icon-512.png
           build-args: VERSION=${{ steps.meta.outputs.version || 'dev' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
