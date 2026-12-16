@@ -124,7 +124,7 @@ function mapTipHtml(t) {
   }
   return `<b>${esc(NAME[cc] || cc)}</b> <span class="muted">${esc(cc)}</span>${blk ? ' <span style="color:#fb7185">· blocked</span>' : ''}
     <div class="muted">${live() ? 'Last 15 min' : 'Selected range'}: ${fmtBytes(g.bytes)} traffic · <span style="${g.blocks ? 'color:#fda4af' : ''}">${num(g.blocks)} blocks</span>${g.bps ? ' · now ' + fmtBps(g.bps) : ''}</div>
-    ${geoRulesFor(cc).map((r) => `<div class="muted small"><span style="color:${r.action === 'pass' ? '#5eead4' : '#fda4af'}">${esc(r.text)}</span> · ${esc(r.desc || '(no description)')} <span class="muted">(${esc(r.iface)})</span></div>`).join('')}${ips}
+    ${geoRulesFor(cc).map((r) => `<div class="muted small"><span style="color:${r.action === 'pass' ? '#5eead4' : '#fda4af'}">${esc(r.text)}</span> · ${esc(r.desc || '(no description)')} <span class="muted">(${esc(r.iface)})</span></div>`).join('')}${(S.blocked?.exceptions || []).filter((e) => e.cc === cc).map((e) => `<div class="small"><span style="color:#fbbf24">allowed anyway:</span> <span class="mono">${esc(e.ip)}</span> · ${esc(e.rule || '(no description)')}${e.ports ? ' · port ' + esc(e.ports) : ''}${e.alias ? ` <span class="muted">(alias ${esc(e.alias)})</span>` : ''}</div>`).join('')}${ips}
     <div class="muted small">Click to filter the log and allow or block it</div>`;
 }
 // called on mouse moves and after every map redraw, so the text follows the live numbers
@@ -253,13 +253,15 @@ R.countries = () => {
   const max = tops[0]?.bytes || 1;
   const b = S.blocked || {};
   const partial = (b.geoRules || []).filter((r) => !r.full);
+  const exc = b.exceptions || [];
+  const excHtml = exc.length ? `<div class="muted small" style="margin:8px 0 6px">Exceptions: allowed from a blocked country by a rule above the GeoIP block</div>
+      <div class="cchips" style="margin-bottom:10px">${exc.map((e) => `<button type="button" class="cchip exc" data-cc="${esc(e.cc)}" title="${esc(NAME[e.cc] || e.cc)} · allowed by “${esc(e.rule || '(no description)')}”${e.ports ? ' · port ' + esc(e.ports) : ''}"><span class="mono">${esc(e.cc)}</span><span class="mono">${esc(e.ip)}</span></button>`).join('')}</div>` : '';
   const blk = rows.filter((g) => g.blocks > 0).sort((a, c) => c.blocks - a.blocks).slice(0, 12);
   let blockedHtml;
   if (b.mode === 'allow') {
     blockedHtml = `<p class="small" style="margin:0 0 8px">Allow-list: inbound traffic on WAN is only allowed from
       ${(b.countries || []).map((c) => `<span class="cchip allow" data-cc="${esc(c)}"><span class="mono">${esc(c)}</span>${esc(NAME[c] || '')}</span>`).join(' ')}.
-      Every other country is blocked.</p>
-      <div class="muted small" style="margin-bottom:6px">Most blocked countries</div>`;
+      Every other country is blocked.</p>`;
   } else if (b.mode === 'deny') {
     blockedHtml = '';
   } else {
@@ -274,7 +276,7 @@ R.countries = () => {
       <span class="n">${fmtBytes(g.bytes)}</span></div>`).join('') : '<div class="empty">Collecting traffic data…</div>'}</div></div>
     <div style="border-top:1px solid var(--line);padding-top:12px">
       <h2 style="font-size:13px;color:#fb7185;margin-bottom:8px">Blocked countries</h2>
-      ${blockedHtml}<div class="cchips">${chips || '<span class="muted small">No blocks from other countries yet.</span>'}</div>
+      ${blockedHtml}${excHtml}${b.mode === 'allow' ? '<div class="muted small" style="margin-bottom:6px">Most blocked countries</div>' : ''}<div class="cchips">${chips || '<span class="muted small">No blocks from other countries yet.</span>'}</div>
       ${b.rules?.length ? `<p class="muted small" style="margin:10px 0 0">From alias${(b.aliases || []).length > 1 ? 'es' : ''} <span class="mono">${esc((b.aliases || []).join(', '))}</span>, used by rule${b.rules.length > 1 ? 's' : ''} “${esc(b.rules.join('”, “'))}”. Refreshed every 5 min.</p>` : ''}
       ${partial.length ? `<h2 style="font-size:13px;margin:12px 0 6px">Other GeoIP rules</h2>${partial.map((r) => `<div class="small" style="margin-bottom:4px"><span style="color:${r.action === 'pass' ? '#5eead4' : '#fda4af'}">${esc(r.action)}</span>${r.side === 'destination' ? ' to' : ' from'} ${r.inverted ? 'all except ' : ''}<span class="mono">${esc(r.countries.join(', '))}</span>${r.ports ? ' · port ' + esc(r.ports) : ''} · ${esc(r.desc || '(no description)')} <span class="muted">(${esc(r.iface)})</span></div>`).join('')}<p class="muted small" style="margin:4px 0 0">These limit some ports or directions only, so the map does not hatch them. Hover a country to see every rule for it.</p>` : ''}
     </div>`;

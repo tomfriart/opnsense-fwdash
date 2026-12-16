@@ -219,13 +219,14 @@ func SevFromRule(s string) string {
 // ---------- GeoIP block rules ----------
 
 type Blocked struct {
-	Mode      string    `json:"mode"`      // "allow": everything except Countries is blocked; "deny": Countries are blocked; "" none
-	Countries []string  `json:"countries"` // allowed (allow) or blocked (deny) countries, from all full GeoIP block rules
-	Aliases   []string  `json:"aliases"`
-	Rules     []string  `json:"rules"`
-	Hits      int64     `json:"hits"`     // packets blocked by the aliases (OPNsense counters)
-	GeoRules  []GeoRule `json:"geoRules"` // every enabled rule that uses a GeoIP alias
-	Updated   int64     `json:"updated"`
+	Mode       string         `json:"mode"`      // "allow": everything except Countries is blocked; "deny": Countries are blocked; "" none
+	Countries  []string       `json:"countries"` // allowed (allow) or blocked (deny) countries, from all full GeoIP block rules
+	Aliases    []string       `json:"aliases"`
+	Rules      []string       `json:"rules"`
+	Hits       int64          `json:"hits"`       // packets blocked by the aliases (OPNsense counters)
+	GeoRules   []GeoRule      `json:"geoRules"`   // every enabled rule that uses a GeoIP alias
+	Exceptions []GeoException `json:"exceptions"` // addresses a pass rule above the GeoIP block lets in from a blocked country
+	Updated    int64          `json:"updated"`
 }
 
 // GeoRule is one enabled firewall rule with a GeoIP alias as source or destination.
@@ -239,6 +240,18 @@ type GeoRule struct {
 	Countries []string `json:"countries"`
 	Ports     string   `json:"ports,omitempty"`
 	Full      bool     `json:"full"` // blocks all inbound traffic from the countries (no port or destination limit)
+}
+
+// GeoException is an address that an inbound pass rule placed before the
+// GeoIP block lets in, whatever its country.
+type GeoException struct {
+	IP    string `json:"ip"` // address or network
+	CC    string `json:"cc"` // its country (filled in by exceptionsIn)
+	Rule  string `json:"rule"`
+	Alias string `json:"alias,omitempty"` // the alias it came from
+	Iface string `json:"iface"`
+	Dest  string `json:"dest,omitempty"`
+	Ports string `json:"ports,omitempty"`
 }
 
 type rawAliases struct {
@@ -284,7 +297,11 @@ func ParseBlocked(aliasJSON, rulesJSON []byte) (Blocked, error) {
 		hits int64
 	}
 	geos := map[string]geo{}
+	others := map[string]string{} // host and network aliases: name -> content
 	for _, x := range a.Rows {
+		if x.Enabled != "0" && (strings.EqualFold(x.Type, "host") || strings.EqualFold(x.Type, "network")) {
+			others[x.Name] = x.Content
+		}
 		if strings.EqualFold(x.Type, "geoip") && x.Enabled != "0" {
 			var cc []string
 			for _, c := range strings.FieldsFunc(x.Content, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' }) {
@@ -348,6 +365,11 @@ func ParseBlocked(aliasJSON, rulesJSON []byte) (Blocked, error) {
 			}
 		}
 	}
+	isGeo := map[string]bool{}
+	for n := range geos {
+		isGeo[n] = true
+	}
+	b.Exceptions = geoExceptions(r, isGeo, others)
 	switch {
 	case allow != nil:
 		b.Mode = "allow"
@@ -364,6 +386,87 @@ func ParseBlocked(aliasJSON, rulesJSON []byte) (Blocked, error) {
 	}
 	sort.Strings(b.Countries)
 	return b, nil
+}
+
+// geoExceptions lists the addresses that enabled inbound pass rules on WAN
+// (or floating) name before the first full GeoIP block rule.
+func geoExceptions(r rawRules, isGeo map[string]bool, others map[string]string) []GeoException {
+	out := []GeoException{}
+	first := -1
+	for i, x := range r.Rows {
+		geo := isGeo[x.SourceNet]
+		if x.Enabled == "1" && x.Action != "pass" && x.Action != "" && geo && x.Direction != "out" && x.DestPort == "" && (x.DestNet == "" || x.DestNet == "any") {
+			first = i
+			break
+		}
+	}
+	if first < 0 {
+		return out
+	}
+	var expand func(name string, depth int) []string
+	expand = func(name string, depth int) []string {
+		name = strings.TrimSpace(name)
+		if ip := net.ParseIP(name); ip != nil {
+			return []string{ip.String()}
+		}
+		if _, n, err := net.ParseCIDR(name); err == nil {
+			return []string{n.String()}
+		}
+		c, ok := others[name]
+		if !ok || depth > 3 {
+			return nil // any, interface networks, domain names, other alias types
+		}
+		var ips []string
+		for _, p := range strings.FieldsFunc(c, func(r rune) bool { return r == '\n' || r == ',' || r == ' ' }) {
+			ips = append(ips, expand(p, depth+1)...)
+		}
+		return ips
+	}
+	seen := map[string]bool{}
+	for _, x := range r.Rows[:first] {
+		onWAN := x.Interface == ""
+		for _, i := range strings.Split(x.Interface, ",") {
+			onWAN = onWAN || i == "wan"
+		}
+		if x.Enabled != "1" || (x.Action != "pass" && x.Action != "") || !onWAN || x.Direction == "out" || x.SourceNot == "1" {
+			continue
+		}
+		alias := ""
+		if _, ok := others[x.SourceNet]; ok {
+			alias = x.SourceNet
+		}
+		iface := x.IfName
+		if x.Interface == "" {
+			iface = "all (floating)"
+		}
+		for _, ip := range expand(x.SourceNet, 0) {
+			if seen[ip+"|"+x.Description] {
+				continue
+			}
+			seen[ip+"|"+x.Description] = true
+			out = append(out, GeoException{IP: ip, Rule: x.Description, Alias: alias, Iface: iface, Dest: x.DestNet, Ports: x.DestPort})
+		}
+	}
+	return out
+}
+
+// exceptionsIn keeps the exceptions whose country is blocked, with that country.
+func exceptionsIn(b Blocked, country func(ip string) string) []GeoException {
+	out := []GeoException{}
+	for _, e := range b.Exceptions {
+		addr := e.IP
+		if _, n, err := net.ParseCIDR(addr); err == nil {
+			addr = n.IP.String()
+		}
+		if ip := net.ParseIP(addr); ip == nil || isPrivate(ip) {
+			continue
+		}
+		if cc := country(addr); b.IsBlocked(cc) {
+			e.CC = cc
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // IsBlocked says whether traffic from a country is blocked by the GeoIP rules.

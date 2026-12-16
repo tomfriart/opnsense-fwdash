@@ -26,6 +26,7 @@ func (a *App) pollBlocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	b.Exceptions = exceptionsIn(b, func(ip string) string { return a.geo.Lookup(ip).CC })
 	b.Updated = time.Now().UnixMilli()
 	a.mu.Lock()
 	a.blocked = b
