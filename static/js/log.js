@@ -23,12 +23,12 @@ const ipCell = (ip, port, cc) => `<span>${cc && cc !== 'LAN' ? `<span class="cc"
 
 R.log = () => {
   const all = (fwRows() || []).filter(matchFw);
-  const byRule = all.filter((e) => !S.hideRules.includes(e.rule));
+  const byRule = rulesOn() ? all.filter((e) => !S.hideRules.includes(e.rule)) : all;
   const ruleHidden = all.length - byRule.length;
   const rows = S.hideOwn ? byRule.filter((e) => !ownPass(e)) : byRule;
   const hidden = byRule.length - rows.length;
   const show = rows.slice(-300).reverse();
-  filterBar();
+  ruleChips();
   $('#logBody').innerHTML = show.length ? show.map((e) => {
     const srcCC = e.srcCC || (!isPriv(e.src) && e.cc !== 'LAN' ? e.cc : '');
     const fresh = live() && !S.paused && S.freshKeys.has(e.ts + e.src + e.sport) ? ' class="fresh"' : '';
@@ -48,7 +48,6 @@ R.log = () => {
   else if (S.paused) foot = `Paused · ${num(S.newWhilePaused)} new entries waiting`;
   else foot = `Live · ${num(rows.length)} of ${num(S.fw.length)} kept in memory match`;
   $('#logFoot').textContent = foot + (ruleHidden ? ` · ${num(ruleHidden)} from hidden rules` : '') + (hidden ? ` · ${num(hidden)} of OPNsense's own passes hidden` : '') + ' · click an IP for details, a rule to hide it';
-  $('#ruleChips').innerHTML = S.hideRules.map((r) => `<button type="button" class="chip" data-show-rule="${esc(r)}" title="Show this rule's entries again">Hidden: ${esc(r || '(no label)')} ✕</button>`).join('');
   // interface filter options
   const sel = $('#ifFilter');
   const ifs = [...new Set((fwRows() || []).map((e) => e.iface))].sort();
@@ -70,19 +69,22 @@ $('#actFilter').addEventListener('click', (e) => {
 $('#ifFilter').addEventListener('change', (e) => { S.iface = e.target.value; mark('log'); });
 const savePrefs = (p) => post('api/prefs', p).catch(() => {}); // kept on the server: the same in every browser
 const saveHidden = () => { savePrefs({ hideRules: S.hideRules }); mark('log'); };
-// the filter bar can be folded away; the button then says how many filters are on
-function filterBar() {
-  const shown = S.more.prefs?.logFilters !== false;
-  const on = (S.act !== 'all') + !!S.iface + !!S.search;
-  $('#logTools').classList.toggle('off', !shown);
-  const b = $('#logFiltersBtn');
-  b.setAttribute('aria-expanded', String(shown));
-  b.textContent = shown ? 'Hide filters' : `Filters${on ? ` · ${on} on` : ''}`;
+const rulesOn = () => S.more.prefs?.hideRulesOn !== false;
+// the chosen rules: one switch, and a small menu to stop hiding one. Redrawn
+// only when they change, so the open menu stays open while the log updates.
+let chipsKey = '';
+function ruleChips() {
+  const key = JSON.stringify([S.hideRules, rulesOn()]);
+  if (key === chipsKey) return;
+  chipsKey = key;
+  const n = S.hideRules.length;
+  $('#ruleChips').innerHTML = n ? `<label title="Leave out the entries of rules you clicked in the log. Untick to see them again."><input type="checkbox" id="hideRulesOn"${rulesOn() ? ' checked' : ''}> Hide chosen rules</label>
+    <details class="rpick"><summary aria-label="Chosen rules">${n} rule${n === 1 ? '' : 's'} ▾</summary><div class="rmenu">${S.hideRules.map((r) => `<button type="button" class="chip" data-show-rule="${esc(r)}" title="Stop hiding this rule">${esc(r || '(no label)')} <span aria-hidden="true">✕</span></button>`).join('')}</div></details>` : '';
 }
-$('#logFiltersBtn').addEventListener('click', () => {
-  const shown = S.more.prefs?.logFilters === false;
-  S.more.prefs = { ...S.more.prefs, logFilters: shown };
-  savePrefs({ logFilters: shown }); mark('log');
+$('#ruleChips').addEventListener('change', (e) => {
+  if (e.target.id !== 'hideRulesOn') return;
+  S.more.prefs = { ...S.more.prefs, hideRulesOn: e.target.checked };
+  savePrefs({ hideRulesOn: e.target.checked }); mark('log');
 });
 $('#logBody').addEventListener('click', (e) => {
   const b = e.target.closest('[data-hide-rule]');

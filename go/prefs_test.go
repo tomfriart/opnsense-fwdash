@@ -14,7 +14,7 @@ func TestPrefsStoredAndValidated(t *testing.T) {
 		a.handlePrefs(rec, httptest.NewRequest("POST", "/api/prefs", strings.NewReader(body)))
 		return rec.Code
 	}
-	if c := post(`{"logFilters":false,"hideRules":["rdr rule","block bots"]}`); c != 200 {
+	if c := post(`{"hideRulesOn":false,"hideRules":["rdr rule","block bots"]}`); c != 200 {
 		t.Fatalf("save: %d", c)
 	}
 	if c := post(`{"other":1}`); c != 400 {
@@ -25,12 +25,12 @@ func TestPrefsStoredAndValidated(t *testing.T) {
 	}
 	a.loadMore()
 	p := a.more.Prefs
-	if p.LogFilters == nil || *p.LogFilters || len(p.HideRules) != 2 || p.HideRules[1] != "block bots" {
+	if p.HideRulesOn == nil || *p.HideRulesOn || len(p.HideRules) != 2 || p.HideRules[1] != "block bots" {
 		t.Fatalf("after reload %+v", p)
 	}
 	// a partial update keeps the other key
-	post(`{"logFilters":true}`)
-	if p := a.more.Prefs; !*p.LogFilters || len(p.HideRules) != 2 {
+	post(`{"hideRulesOn":true}`)
+	if p := a.more.Prefs; !*p.HideRulesOn || len(p.HideRules) != 2 {
 		t.Fatalf("partial update %+v", p)
 	}
 }

@@ -181,10 +181,6 @@ func (a *App) Start(ctx context.Context) {
 	go a.every(ctx, "devices", time.Minute, a.pollDevices)
 	go a.every(ctx, "blocked", 5*time.Minute, a.pollBlocked)
 	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
-	if a.sink != nil {
-		a.sinkMarkAll() // compare every configured device with OPNsense once after a start
-		go a.every(ctx, "sinkhole", time.Minute, a.sinkRetry)
-	}
 	go a.ticker(ctx)
 	a.startExtras(ctx)
 	go a.watchLinks(ctx)
@@ -242,6 +238,10 @@ func (a *App) startExtras(ctx context.Context) {
 
 func (a *App) startMore(ctx context.Context) {
 	a.loadMore()
+	if a.sink != nil {
+		a.sinkMarkAll() // compare every configured device with OPNsense once after a start (needs loadMore first)
+		go a.every(ctx, "sinkhole", time.Minute, a.sinkRetry)
+	}
 	a.knownDNS(nil) // before the first scan of the state table
 	go a.every(ctx, "exposure", 5*time.Minute, a.pollExposure)
 	go a.every(ctx, "logins", time.Minute, a.pollLogins)

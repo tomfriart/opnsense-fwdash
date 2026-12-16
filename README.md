@@ -177,7 +177,12 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
   `fwdash_sink_<ip>` (addresses and networks) with `fwdash_sink_<ip>_dns` (domains) inside it and
   two port forwards for that device, and once one outbound NAT rule
   (the way back for devices on the same network as the docker host; outbound NAT must be on
-  hybrid or manual). Removing the device's last destination deletes them again. A domain is
+  hybrid or manual) and one pass rule, `fwdash: sinkhole quiet return path`, that lets that
+  traffic out without logging it (OPNsense would otherwise log every packet through its
+  "let out anything from firewall host itself" rule). Whether a device's redirected traffic shows
+  in the firewall log is a checkbox in its sinkhole section, set at setup and changeable later
+  (off by default). Removing the device's last destination deletes its objects again, and the
+  shared rules go with the last device. A domain is
   resolved by OPNsense, and with AdGuard Home fwdash also adds the addresses the device itself
   was given for the domain and its subdomains. Large services share addresses, so other sites
   on the same address are sinkholed too for that device.

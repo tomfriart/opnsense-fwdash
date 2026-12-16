@@ -8,8 +8,8 @@ import (
 // Prefs are page choices kept on the server, so every browser and phone
 // shows the dashboard the same way.
 type Prefs struct {
-	LogFilters *bool    `json:"logFilters,omitempty"` // firewall log filter bar shown (nil = default, shown)
-	HideRules  []string `json:"hideRules,omitempty"`  // rules whose entries the firewall log hides
+	HideRulesOn *bool    `json:"hideRulesOn,omitempty"` // firewall log leaves out the chosen rules (nil = default, on)
+	HideRules   []string `json:"hideRules,omitempty"`   // rules whose entries the firewall log hides
 }
 
 // handlePrefs (POST) updates the keys present in the body and keeps the
@@ -34,8 +34,8 @@ func (a *App) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	p := a.more.Prefs
-	if in.LogFilters != nil {
-		p.LogFilters = in.LogFilters
+	if in.HideRulesOn != nil {
+		p.HideRulesOn = in.HideRulesOn
 	}
 	if in.HideRules != nil { // decoded [] is non-nil: clears
 		p.HideRules = in.HideRules

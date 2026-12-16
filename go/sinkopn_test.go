@@ -21,6 +21,7 @@ type fakeNAT struct {
 	aliases map[string]string           // name -> uuid
 	dnat    []map[string]any            // rows: uuid, descr
 	snat    []map[string]any            // rows: uuid, description
+	filter  []map[string]any            // rows: uuid, description
 	mode    string
 	refuse  string // path prefix that answers "failed"
 	states  []map[string]any
@@ -66,7 +67,7 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte(`{"result":"deleted"}`))
 	case p == "/api/firewall/d_nat/search_rule":
 		json.NewEncoder(w).Encode(map[string]any{"rows": f.dnat})
-	case p == "/api/firewall/d_nat/add_rule" || p == "/api/firewall/source_nat/add_rule":
+	case p == "/api/firewall/d_nat/add_rule" || p == "/api/firewall/source_nat/add_rule" || p == "/api/firewall/filter/add_rule":
 		rule := body["rule"].(map[string]any)
 		delete(rule, f.drop)
 		f.n++
@@ -74,11 +75,23 @@ func (f *fakeNAT) handler(w http.ResponseWriter, r *http.Request) {
 		f.stored[u] = rule
 		if strings.Contains(p, "d_nat") {
 			f.dnat = append(f.dnat, map[string]any{"uuid": u, "descr": rule["descr"]})
+		} else if strings.Contains(p, "/filter/") {
+			f.filter = append(f.filter, map[string]any{"uuid": u, "description": rule["description"]})
 		} else {
 			f.snat = append(f.snat, map[string]any{"uuid": u, "description": rule["description"]})
 		}
 		json.NewEncoder(w).Encode(map[string]string{"result": "saved", "uuid": u})
-	case strings.HasPrefix(p, "/api/firewall/d_nat/get_rule/") || strings.HasPrefix(p, "/api/firewall/source_nat/get_rule/"):
+	case strings.HasPrefix(p, "/api/firewall/d_nat/set_rule/"):
+		for k, v := range body["rule"].(map[string]any) {
+			f.stored[strings.TrimPrefix(p, "/api/firewall/d_nat/set_rule/")][k] = v
+		}
+		w.Write([]byte(`{"result":"saved"}`))
+	case p == "/api/firewall/filter/search_rule":
+		json.NewEncoder(w).Encode(map[string]any{"rows": f.filter})
+	case strings.HasPrefix(p, "/api/firewall/filter/del_rule/"):
+		f.filter = without(f.filter, strings.TrimPrefix(p, "/api/firewall/filter/del_rule/"))
+		w.Write([]byte(`{"result":"deleted"}`))
+	case strings.HasPrefix(p, "/api/firewall/d_nat/get_rule/") || strings.HasPrefix(p, "/api/firewall/source_nat/get_rule/") || strings.HasPrefix(p, "/api/firewall/filter/get_rule/"):
 		rule := map[string]any{}
 		for k, v := range f.stored[p[strings.LastIndex(p, "/")+1:]] {
 			rule[k] = v
@@ -201,7 +214,7 @@ func TestSinkholeFirstDestCreatesObjects(t *testing.T) {
 		t.Fatalf("protocols %v", byProto)
 	}
 	for _, r := range []map[string]any{tcp, icmp} {
-		if r["interface"] != "opt2" || r["ipprotocol"] != "inet" || r["target"] != "192.168.10.5" || r["log"] != "1" || r["pass"] != "pass" || r["tag"] != "fwdash_sink" ||
+		if r["interface"] != "opt2" || r["ipprotocol"] != "inet" || r["target"] != "192.168.10.5" || r["log"] != "0" || r["pass"] != "pass" || r["tag"] != "fwdash_sink" ||
 			r["source"].(map[string]any)["network"] != "10.20.0.50" || r["destination"].(map[string]any)["network"] != "fwdash_sink_10_20_0_50" {
 			t.Errorf("rule %v", r)
 		}
@@ -216,6 +229,17 @@ func TestSinkholeFirstDestCreatesObjects(t *testing.T) {
 	s := sn[0]["rule"].(map[string]any)
 	if s["interface"] != "lan" || s["tagged"] != "fwdash_sink" || s["destination_net"] != "192.168.10.5" || s["target"] != "lanip" || s["protocol"] != "any" || s["description"] != "fwdash: sinkhole return path" {
 		t.Errorf("outbound %v", s)
+	}
+	// replies from the firewall to the sink pass quietly instead of through
+	// OPNsense's logged "let out anything from firewall host itself"
+	fl := f.bodies["/api/firewall/filter/add_rule"]
+	if len(fl) != 1 {
+		t.Fatalf("filter rules: %d", len(fl))
+	}
+	q := fl[0]["rule"].(map[string]any)
+	if q["action"] != "pass" || q["quick"] != "1" || q["direction"] != "out" || q["interface"] != "lan" || q["tagged"] != "fwdash_sink" ||
+		q["destination_net"] != "192.168.10.5" || q["log"] != "0" || q["protocol"] != "any" || q["description"] != "fwdash: sinkhole quiet return path" {
+		t.Errorf("quiet rule %v", q)
 	}
 	if f.count("POST /api/firewall/filter/apply") != 1 {
 		t.Errorf("apply: %v", f.calls)
@@ -234,7 +258,7 @@ func TestSinkholeFirstDestCreatesObjects(t *testing.T) {
 	if w := postSink(a, `{"ip":"10.20.0.50","dest":"Example.com"}`); w.Code != 200 {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
-	if len(f.bodies["/api/firewall/d_nat/add_rule"]) != 2 || len(f.bodies["/api/firewall/source_nat/add_rule"]) != 1 || len(f.bodies["/api/firewall/alias/add_item"]) != 2 {
+	if len(f.bodies["/api/firewall/d_nat/add_rule"]) != 2 || len(f.bodies["/api/firewall/source_nat/add_rule"]) != 1 || len(f.filter) != 1 || len(f.bodies["/api/firewall/alias/add_item"]) != 2 {
 		t.Errorf("objects created again: %v", f.calls)
 	}
 	set := f.bodies["/api/firewall/alias/set_item/alias-fwdash_sink_10_20_0_50_dns"]
@@ -272,7 +296,7 @@ func TestSinkholeLastDestRemovesObjects(t *testing.T) {
 		t.Error("device still listed")
 	}
 	postSink(a, `{"ip":"192.168.10.60","dest":"203.0.113.10","remove":true}`)
-	if len(f.dnat) != 0 || len(f.snat) != 0 || len(f.aliases) != 0 {
+	if len(f.dnat) != 0 || len(f.snat) != 0 || len(f.filter) != 0 || len(f.aliases) != 0 {
 		t.Fatalf("after last removal: dnat %v snat %v aliases %v", f.dnat, f.snat, f.aliases)
 	}
 }
@@ -413,5 +437,72 @@ func TestSinkholeRefusesOwnAndBroadDests(t *testing.T) {
 	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=nonsense&dest=example.com", nil))
 	if w.Code != 400 {
 		t.Errorf("setup with a bad ip: %d", w.Code)
+	}
+}
+
+// rules made before logging was switched off are updated in place
+func TestSinkholeQuietsOldLoggedRules(t *testing.T) {
+	a, f := sinkTestApp(t)
+	postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9"}`)
+	for _, r := range f.dnat {
+		f.stored[r["uuid"].(string)]["log"] = "1"
+	}
+	f.filter = nil // and the quiet rule did not exist yet
+	if err := a.sinkSync(context.Background(), "10.20.0.50"); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range f.dnat {
+		if u := r["uuid"].(string); f.stored[u]["log"] != "0" || f.count("POST /api/firewall/d_nat/set_rule/"+u) != 1 {
+			t.Errorf("rule %s log %v", u, f.stored[u]["log"])
+		}
+	}
+	if len(f.filter) != 1 {
+		t.Errorf("quiet rule not added: %v", f.filter)
+	}
+	// nothing left to change: no more writes
+	n := len(f.calls)
+	a.sinkSync(context.Background(), "10.20.0.50")
+	for _, c := range f.calls[n:] {
+		if strings.HasPrefix(c, "POST") && !strings.Contains(c, "/alias/") {
+			t.Errorf("unneeded write %s", c)
+		}
+	}
+}
+
+// logging of a device's redirected traffic is chosen at setup and can be switched after
+func TestSinkholeLoggingPerDevice(t *testing.T) {
+	a, f := sinkTestApp(t)
+	if w := postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9","log":true}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for _, b := range f.bodies["/api/firewall/d_nat/add_rule"] {
+		if r := b["rule"].(map[string]any); r["log"] != "1" {
+			t.Errorf("created without logging: %v", r)
+		}
+	}
+	if !a.more.SinkLog["10.20.0.50"] || !strings.Contains(a.st.Setting("sinkLog"), "10.20.0.50") {
+		t.Errorf("choice not kept: %v", a.more.SinkLog)
+	}
+	// switched off afterwards: no destination needed, both rules updated
+	if w := postSink(a, `{"ip":"10.20.0.50","log":false}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for _, r := range f.dnat {
+		if u := r["uuid"].(string); f.stored[u]["log"] != "0" {
+			t.Errorf("rule %s still logs", u)
+		}
+	}
+	if a.more.SinkLog["10.20.0.50"] {
+		t.Error("still on")
+	}
+	// a device without a sinkhole has nothing to switch
+	if w := postSink(a, `{"ip":"10.20.0.51","log":true}`); w.Code != 400 {
+		t.Errorf("unknown device: %d", w.Code)
+	}
+	// removing the last destination forgets the choice
+	postSink(a, `{"ip":"10.20.0.50","log":true}`)
+	postSink(a, `{"ip":"10.20.0.50","dest":"203.0.113.9","remove":true}`)
+	if _, ok := a.more.SinkLog["10.20.0.50"]; ok {
+		t.Error("choice kept after removal")
 	}
 }

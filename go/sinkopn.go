@@ -2,7 +2,9 @@ package main
 
 // Sinkhole on OPNsense: per configured device an alias with its destinations
 // and two port forwards to the sink (TCP/UDP on any port, and ping); once,
-// an outbound NAT rule so replies from the sink go back through the firewall.
+// an outbound NAT rule so replies from the sink go back through the firewall,
+// and a filter rule that lets that traffic out without logging it (it would
+// otherwise fill the log through "let out anything from firewall host itself").
 
 import (
 	"context"
@@ -17,7 +19,7 @@ import (
 	"time"
 )
 
-const sinkTag, sinkReturnDesc = "fwdash_sink", "fwdash: sinkhole return path"
+const sinkTag, sinkReturnDesc, sinkQuietDesc = "fwdash_sink", "fwdash: sinkhole return path", "fwdash: sinkhole quiet return path"
 
 var errSnatAutomatic = errors.New("outbound NAT is automatic: switch it to hybrid in Firewall → NAT → Outbound")
 
@@ -166,6 +168,7 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 		ds[i].Learned = append([]string(nil), ds[i].Learned...)
 	}
 	devices := len(a.more.Sinkhole)
+	logWant := map[bool]string{true: "1", false: "0"}[a.more.SinkLog[ip]]
 	a.mu.RUnlock()
 	alias, dnsAlias := sinkAliasName(ip), sinkDNSAliasName(ip)
 	descTCP, descPing := sinkRuleDesc(ip)
@@ -182,6 +185,10 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 		return err
 	}
 	snat, err := a.natRows(ctx, "source_nat")
+	if err != nil {
+		return err
+	}
+	frules, err := a.natRows(ctx, "filter")
 	if err != nil {
 		return err
 	}
@@ -205,6 +212,12 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 		}
 		if u := find(snat, sinkReturnDesc); u != "" && devices == 0 {
 			if err := a.opnSave(ctx, "/api/firewall/source_nat/del_rule/"+u, nil); err != nil {
+				return err
+			}
+			changed = true
+		}
+		if u := find(frules, sinkQuietDesc); u != "" && devices == 0 {
+			if err := a.opnSave(ctx, "/api/firewall/filter/del_rule/"+u, nil); err != nil {
 				return err
 			}
 			changed = true
@@ -263,13 +276,23 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 	}
 	apply := false
 	for _, r := range []struct{ desc, proto, port string }{{descTCP, "tcp/udp", strconv.Itoa(a.sink.Port)}, {descPing, "icmp", ""}} {
-		if find(dnat, r.desc) != "" {
+		if u := find(dnat, r.desc); u != "" {
+			// logging switched in fwdash, or a rule made when it was always on
+			var back struct {
+				Rule map[string]any `json:"rule"`
+			}
+			if a.opn.Get(ctx, "/api/firewall/d_nat/get_rule/"+u, &back) == nil && fieldValue(back.Rule["log"]) != logWant {
+				if err := a.opnSave(ctx, "/api/firewall/d_nat/set_rule/"+u, map[string]any{"rule": map[string]any{"log": logWant}}); err != nil {
+					return err
+				}
+				apply = true
+			}
 			continue
 		}
 		rule := map[string]any{
 			"disabled": "0", "interface": devIf, "ipprotocol": "inet", "protocol": r.proto,
 			"source": map[string]any{"network": ip}, "destination": map[string]any{"network": alias},
-			"target": a.sink.IP, "local-port": r.port, "log": "1", "pass": "pass", "tag": sinkTag, "descr": r.desc,
+			"target": a.sink.IP, "local-port": r.port, "log": logWant, "pass": "pass", "tag": sinkTag, "descr": r.desc,
 		}
 		if err := a.addNATRule(ctx, "d_nat", rule, map[string]string{"tag": sinkTag, "pass": "pass"}); err != nil {
 			return err
@@ -288,12 +311,52 @@ func (a *App) sinkSync(ctx context.Context, ip string) error {
 		}
 		apply = true
 	}
+	if find(frules, sinkQuietDesc) == "" {
+		// quick, so it decides before OPNsense's logged non-quick "let out anything" rule
+		rule := map[string]any{
+			"enabled": "1", "action": "pass", "quick": "1", "interface": sinkIf, "direction": "out", "ipprotocol": "inet",
+			"protocol": "any", "source_net": "any", "destination_net": a.sink.IP, "tagged": sinkTag, "log": "0",
+			"description": sinkQuietDesc,
+		}
+		if err := a.addNATRule(ctx, "filter", rule, map[string]string{"tagged": sinkTag, "direction": "out"}); err != nil {
+			return err
+		}
+		apply = true
+	}
 	if apply {
 		if err := a.opn.Post(ctx, "/api/firewall/filter/apply", nil, nil); err != nil {
 			return fmt.Errorf("rules saved, but applying failed: %v", err)
 		}
 	}
 	return nil
+}
+
+// sinkSetLog switches logging of a device's redirected traffic.
+func (a *App) sinkSetLog(w http.ResponseWriter, r *http.Request, ip string, on bool) {
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	aliasMu.Lock()
+	defer aliasMu.Unlock()
+	a.mu.Lock()
+	if len(a.more.Sinkhole[ip]) == 0 {
+		a.mu.Unlock()
+		jsonErr(w, 400, "this device has no sinkhole: add a destination first")
+		return
+	}
+	old := a.more.SinkLog[ip]
+	a.more.SinkLog[ip] = on
+	a.mu.Unlock()
+	if err := a.sinkSync(ctx, ip); err != nil {
+		a.mu.Lock()
+		a.more.SinkLog[ip] = old
+		a.mu.Unlock()
+		a.sinkMark(ip) // retried in the background with the old choice
+		jsonErr(w, 502, err.Error())
+		return
+	}
+	a.saveSinkhole()
+	log.Printf("sinkhole: logging %s for %s", map[bool]string{true: "on", false: "off"}[on], ip)
+	writeJSON(w, map[string]any{"ok": true})
 }
 
 // sinkKillStates closes the device's open connections to the given destinations,
@@ -340,9 +403,12 @@ func (a *App) sinkKillStates(ctx context.Context, ip string, dests []string) {
 func (a *App) saveSinkhole() {
 	a.mu.RLock()
 	b, _ := json.Marshal(a.more.Sinkhole)
+	l, _ := json.Marshal(a.more.SinkLog)
 	a.mu.RUnlock()
 	a.st.SetSetting("sinkhole", string(b))
+	a.st.SetSetting("sinkLog", string(l))
 	a.sendMore("sinkhole")
+	a.sendMore("sinkLog")
 }
 
 // handleSinkhole adds or removes one destination of a device: POST {ip, dest, remove}.
@@ -359,6 +425,7 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 		IP     string `json:"ip"`
 		Dest   string `json:"dest"`
 		Remove bool   `json:"remove"`
+		Log    *bool  `json:"log"` // log this device's redirected traffic; alone (no dest) it only switches that
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&req); err != nil {
 		jsonErr(w, 400, "bad request")
@@ -375,6 +442,10 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	a.mu.RUnlock()
 	if self || ip == a.sink.IP {
 		jsonErr(w, 400, "that is the firewall or the sink itself")
+		return
+	}
+	if req.Dest == "" && req.Log != nil {
+		a.sinkSetLog(w, r, ip, *req.Log)
 		return
 	}
 	dest, err := parseSinkDest(req.Dest)
@@ -409,6 +480,10 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Lock()
 	old, had := a.more.Sinkhole[ip]
+	oldLog, hadLog := a.more.SinkLog[ip]
+	if req.Log != nil {
+		a.more.SinkLog[ip] = *req.Log
+	}
 	ds := append([]SinkDest(nil), old...)
 	idx := -1
 	for i, d := range ds {
@@ -424,6 +499,7 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(ds) == 0 {
 		delete(a.more.Sinkhole, ip)
+		delete(a.more.SinkLog, ip)
 	} else {
 		a.more.Sinkhole[ip] = ds
 	}
@@ -434,6 +510,11 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 			a.more.Sinkhole[ip] = old
 		} else {
 			delete(a.more.Sinkhole, ip)
+		}
+		if hadLog {
+			a.more.SinkLog[ip] = oldLog
+		} else {
+			delete(a.more.SinkLog, ip)
 		}
 		a.mu.Unlock()
 		msg := err.Error()

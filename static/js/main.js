@@ -122,6 +122,7 @@ function connect() {
   on('ifhealth', (v) => { Object.assign(S.more, { ifHealth: v.ifs || [], pools: v.pools || [], temps: v.temps || [] }); mark('net'); });
   on('paused', (v) => { S.more.paused = v || {}; mark('devices'); });
   on('sinkhole', (v) => { S.more.sinkhole = v || {}; mark('devices'); });
+  on('sinkLog', (v) => { S.more.sinkLog = v || {}; mark('devices'); });
   on('prefs', (v) => { S.more.prefs = v || {}; S.hideRules = S.more.prefs.hideRules || []; mark('log'); });
   on('customRules', (v) => { S.more.customRules = v || []; });
   on('limits', (v) => { S.more.limits = v || {}; loadMonth(); });
@@ -146,7 +147,7 @@ async function boot() {
     });
     if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
     Object.assign(S.more, s.more || {});
-    S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {}; S.more.sinkhole ||= {};
+    S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {}; S.more.sinkhole ||= {}; S.more.sinkLog ||= {};
     S.more.prefs ||= {};
     S.hideRules = S.more.prefs.hideRules || [];
     const old = JSON.parse(localStorage.getItem('fwdash.hideRules') || '[]');
