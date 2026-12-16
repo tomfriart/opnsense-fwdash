@@ -69,10 +69,14 @@ label{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;color:var(--muted);font-size:12px;font-weight:500;padding:6px 10px;white-space:nowrap}
 td{padding:6px 10px;border-top:1px solid var(--line);white-space:nowrap}
-table.log{min-width:1000px}
+table.log{min-width:860px;table-layout:fixed}
+table.log td{overflow:hidden;text-overflow:ellipsis}
+table.log th:nth-child(1){width:88px}table.log th:nth-child(2){width:72px}table.log th:nth-child(3){width:84px}table.log th:nth-child(4){width:44px}table.log th:nth-child(5){width:56px}table.log th:nth-child(6){width:21%}table.log th:nth-child(7){width:24%}
 table.log tbody{font-family:var(--mono);font-size:12.5px}
-table.log td.rule{font-family:Inter,system-ui,sans-serif;color:var(--soft);min-width:240px;max-width:360px;overflow:hidden;text-overflow:ellipsis}
-.rulel{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+table.log td.rulec{font-family:Inter,system-ui,sans-serif;color:var(--soft)}
+.rulel{cursor:pointer}
+#logTools.off>:not(#ccChip):not(#ruleChips){display:none}
+#logFiltersBtn{min-height:28px;font-size:12px;color:var(--soft);cursor:pointer}
 .rulel:hover{color:var(--text);text-decoration:line-through;text-decoration-color:#64748b}
 .log-wrap{max-height:520px;overflow-y:auto}
 .act{display:inline-block;min-width:46px;text-align:center;padding:2px 6px;border-radius:4px;font:600 11px Inter,sans-serif}
@@ -418,12 +422,12 @@ table.mt .spark{width:90px;height:18px;vertical-align:middle;margin-left:6px}
   .controls .btn{padding:0 10px}#rangeNote{order:9;width:100%}
   .kpis{grid-template-columns:1fr 1fr;gap:10px}.kpi{padding:12px}
   .kpis{grid-auto-flow:dense}.kpi:has(.ud){grid-column:1/-1}
-  table.log{min-width:0}table.log thead{display:none}
+  table.log{min-width:0;table-layout:auto}table.log thead{display:none}
   table.log tr{display:grid;grid-template-columns:auto auto auto auto 1fr;align-items:center;gap:3px 10px;padding:8px 0;border-top:1px solid var(--line)}
   table.log td{padding:0;border:0;min-width:0}
   table.log td:nth-child(n+6){grid-column:1/-1;overflow:hidden;text-overflow:ellipsis}
   table.log td:nth-child(7)::before{content:"→ ";color:var(--muted)}
-  table.log td.rule{min-width:0;max-width:none;font-size:12px}
+  table.log td.rulec{min-width:0;max-width:none;font-size:12px}
   table.log td.empty{grid-column:1/-1;white-space:normal}
 }
 .new.dnssrv{background:#0c4a6e;color:#7dd3fc}

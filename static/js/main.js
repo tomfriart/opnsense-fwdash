@@ -1,7 +1,7 @@
 // fwdash front end: one page, live over SSE from the fwdash backend.
 // Start-up, the time range, and the live stream. The other modules render
 // their part of the page through R (state.js) and register their own clicks.
-import { $, esc, ago, api } from './util.js';
+import { $, esc, ago, api, post } from './util.js';
 import { S, MAP, R, LIVE, mark, live, rangeLabel } from './state.js';
 import { loadMap } from './map.js';
 import { loadGW } from './traffic.js';
@@ -122,6 +122,7 @@ function connect() {
   on('ifhealth', (v) => { Object.assign(S.more, { ifHealth: v.ifs || [], pools: v.pools || [], temps: v.temps || [] }); mark('net'); });
   on('paused', (v) => { S.more.paused = v || {}; mark('devices'); });
   on('sinkhole', (v) => { S.more.sinkhole = v || {}; mark('devices'); });
+  on('prefs', (v) => { S.more.prefs = v || {}; S.hideRules = S.more.prefs.hideRules || []; mark('log'); });
   on('customRules', (v) => { S.more.customRules = v || []; });
   on('limits', (v) => { S.more.limits = v || {}; loadMonth(); });
   on('wgQuiet', (v) => { S.more.wgQuiet = v || {}; mark('wg'); });
@@ -146,6 +147,10 @@ async function boot() {
     if (s.app) $('#appVer').textContent = ' ' + (/^\d/.test(s.app) ? 'v' + s.app : s.app);
     Object.assign(S.more, s.more || {});
     S.more.paused ||= {}; S.more.limits ||= {}; S.more.watch ||= {}; S.more.schedules ||= []; S.more.schedOn ||= {}; S.more.schedSkip ||= {}; S.more.sinkhole ||= {};
+    S.more.prefs ||= {};
+    S.hideRules = S.more.prefs.hideRules || [];
+    const old = JSON.parse(localStorage.getItem('fwdash.hideRules') || '[]');
+    if (!S.more.prefs.hideRules && Array.isArray(old) && old.length) post('api/prefs', { hideRules: old }).then(() => localStorage.removeItem('fwdash.hideRules')).catch(() => {});
   } catch (e) {
     $('#conn').className = 'pill bad'; $('#conn').textContent = 'Cannot reach fwdash backend';
   }

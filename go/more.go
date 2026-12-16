@@ -26,6 +26,7 @@ type More struct {
 	SchedOn   map[string]int64      `json:"schedOn"`   // ip -> end (ms) of the schedule blocking it now
 	SchedSkip map[string]int64      `json:"schedSkip"` // schedule id -> allowed until (ms), "allow until it ends"
 	Sinkhole  map[string][]SinkDest `json:"sinkhole"`  // device ip -> destinations sent to the sink
+	Prefs     Prefs                 `json:"prefs"`     // page choices shared by every browser
 }
 
 func (a *App) loadMore() {
@@ -62,6 +63,8 @@ func (a *App) loadMore() {
 	if m.Sinkhole == nil { // a stored "null"
 		m.Sinkhole = map[string][]SinkDest{}
 	}
+	m.Prefs = Prefs{}
+	json.Unmarshal([]byte(a.st.Setting("prefs")), &m.Prefs)
 	a.compileRules()
 }
 
@@ -94,6 +97,8 @@ func (a *App) sendMore(kind string) {
 		v = m.Limits
 	case "sinkhole":
 		v = m.Sinkhole
+	case "prefs":
+		v = m.Prefs
 	}
 	a.hub.Send(kind, v) // Send encodes v right away: keep the lock until then
 	a.mu.RUnlock()

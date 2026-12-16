@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fwdash</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2'%3E%3Cpath d='M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6l8-3z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="app.css?v=64">
+<link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+<link rel="stylesheet" href="app.css?v=73">
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#0b1220">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -26,7 +26,8 @@
 
 <header class="top">
   <div class="brand">
-    <svg width="32" height="32" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="112" fill="#0b1220" stroke="#1e293b" stroke-width="16"/><g fill="#475569"><rect x="72" y="104" width="172" height="80" rx="14"/><rect x="268" y="104" width="172" height="80" rx="14"/><rect x="72" y="208" width="80" height="96" rx="14"/><rect x="360" y="208" width="80" height="96" rx="14"/><rect x="72" y="328" width="172" height="80" rx="14"/><rect x="268" y="328" width="172" height="80" rx="14"/></g><rect x="176" y="208" width="160" height="96" rx="14" fill="#38bdf8"/><path d="M196 272 L232 244 L262 266 L316 228" fill="none" stroke="#0b1220" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <svg class="logo" width="64" height="61" aria-hidden="true" viewBox="64 72 384 368"><g fill="#475569"><rect x="72" y="104" width="172" height="80" rx="14"/><rect x="268" y="104" width="172" height="80" rx="14"/><rect x="72" y="208" width="80" height="96" rx="14"/><rect x="360" y="208" width="80" height="96" rx="14"/><rect x="72" y="328" width="172" height="80" rx="14"/><rect x="268" y="328" width="172" height="80" rx="14"/></g><rect x="176" y="208" width="160" height="96" rx="14" fill="#38bdf8"/><path d="M196 272 L232 244 L262 266 L316 228" fill="none" stroke="#0b1220" stroke-width="16" stroke-linecap="round" stroke-linejoin="round"/></svg>
+
     <h1>fwdash</h1>
     <span id="conn" class="pill">Connecting…</span>
   </div>
@@ -75,7 +76,8 @@
 <section class="card grow" aria-label="Firewall log">
   <div class="head">
     <h2>Firewall log</h2>
-    <div class="tools">
+    <button type="button" class="chip" id="logFiltersBtn" aria-expanded="true" aria-controls="logTools">Hide filters</button>
+    <div class="tools" id="logTools">
       <div class="seg" role="group" aria-label="Action filter" id="actFilter">
         <button type="button" data-act="all" class="on">All</button>
         <button type="button" data-act="block">Block</button>
@@ -252,6 +254,6 @@
   <div class="drawer-in" id="drawerBody"></div>
 </aside>
 
-<script type="module" src="js/main.js?v=64"></script>
+<script type="module" src="js/main.js?v=73"></script>
 </body>
 </html>

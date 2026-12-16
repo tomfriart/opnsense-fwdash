@@ -1,6 +1,6 @@
 // The firewall log with its filters and the top-blocked lists.
 // --------------- firewall log ---------------
-import { $, esc, num, hms, PORTS } from './util.js';
+import { $, esc, num, hms, PORTS, post } from './util.js';
 import { S, NAME, R, mark, live, nameOf, isPriv, fwRows, rangeLabel } from './state.js';
 import { maxBtn } from './maxview.js';
 import { openIP } from './ipinfo.js';
@@ -18,7 +18,8 @@ function matchFw(e) {
   }
   return true;
 }
-const ipCell = (ip, port, cc) => `${cc && cc !== 'LAN' ? `<span class="cc">${esc(cc)}</span>` : ''}<button type="button" class="ipl" data-ip="${esc(ip)}">${esc(ip)}</button>${port ? `<span class="muted">:${port}</span>` : ''}${nameOf(ip) ? `<span class="nm">${esc(nameOf(ip))}</span>` : ''}`;
+// address and port stay together; only the device name may wrap below them
+const ipCell = (ip, port, cc) => `<span>${cc && cc !== 'LAN' ? `<span class="cc">${esc(cc)}</span>` : ''}<button type="button" class="ipl" data-ip="${esc(ip)}">${esc(ip)}</button>${port ? `<span class="muted">:${port}</span>` : ''}</span>${nameOf(ip) ? `<span class="nm">${esc(nameOf(ip))}</span>` : ''}`;
 
 R.log = () => {
   const all = (fwRows() || []).filter(matchFw);
@@ -27,12 +28,13 @@ R.log = () => {
   const rows = S.hideOwn ? byRule.filter((e) => !ownPass(e)) : byRule;
   const hidden = byRule.length - rows.length;
   const show = rows.slice(-300).reverse();
+  filterBar();
   $('#logBody').innerHTML = show.length ? show.map((e) => {
     const srcCC = e.srcCC || (!isPriv(e.src) && e.cc !== 'LAN' ? e.cc : '');
     const fresh = live() && !S.paused && S.freshKeys.has(e.ts + e.src + e.sport) ? ' class="fresh"' : '';
     return `<tr${fresh}><td class="muted">${hms(e.ts)}</td><td><span class="act ${esc(e.action)}">${esc(e.action.toUpperCase())}</span></td>
       <td>${esc(e.iface)}</td><td class="muted">${esc(e.dir)}</td><td>${esc(e.proto)}</td>
-      <td>${ipCell(e.src, e.sport, srcCC)}</td><td>${ipCell(e.dst, e.dport, '')}</td><td class="rule"><button type="button" class="rulel" data-hide-rule="${esc(e.rule)}" title="${esc(e.rule)}: click to hide this rule's entries">${esc(e.rule)}</button></td></tr>`;
+      <td>${ipCell(e.src, e.sport, srcCC)}</td><td>${ipCell(e.dst, e.dport, '')}</td><td class="rulec rulel" role="button" tabindex="0" data-hide-rule="${esc(e.rule)}" title="${esc(e.rule)}: click to hide this rule's entries">${esc(e.rule)}</td></tr>`;
   }).join('') : `<tr><td colspan="8" class="empty">${ruleHidden && !byRule.length ? `All matching entries come from hidden rules (${num(ruleHidden)}).` : hidden ? `Only OPNsense's own passes match (${num(hidden)}). Untick “Hide OPNsense's own passes” to see them.` : (fwRows() || []).length ? 'No entries match the filters.' : 'Waiting for firewall log entries… (only rules with “Log” ticked appear)'}</td></tr>`;
   S.freshKeys.clear();
   let foot;
@@ -66,10 +68,28 @@ $('#actFilter').addEventListener('click', (e) => {
   mark('log');
 });
 $('#ifFilter').addEventListener('change', (e) => { S.iface = e.target.value; mark('log'); });
-const saveHidden = () => { localStorage.setItem('fwdash.hideRules', JSON.stringify(S.hideRules)); mark('log'); };
+const savePrefs = (p) => post('api/prefs', p).catch(() => {}); // kept on the server: the same in every browser
+const saveHidden = () => { savePrefs({ hideRules: S.hideRules }); mark('log'); };
+// the filter bar can be folded away; the button then says how many filters are on
+function filterBar() {
+  const shown = S.more.prefs?.logFilters !== false;
+  const on = (S.act !== 'all') + !!S.iface + !!S.search;
+  $('#logTools').classList.toggle('off', !shown);
+  const b = $('#logFiltersBtn');
+  b.setAttribute('aria-expanded', String(shown));
+  b.textContent = shown ? 'Hide filters' : `Filters${on ? ` · ${on} on` : ''}`;
+}
+$('#logFiltersBtn').addEventListener('click', () => {
+  const shown = S.more.prefs?.logFilters === false;
+  S.more.prefs = { ...S.more.prefs, logFilters: shown };
+  savePrefs({ logFilters: shown }); mark('log');
+});
 $('#logBody').addEventListener('click', (e) => {
   const b = e.target.closest('[data-hide-rule]');
   if (b && !S.hideRules.includes(b.dataset.hideRule)) { S.hideRules = [...S.hideRules, b.dataset.hideRule]; saveHidden(); }
+});
+$('#logBody').addEventListener('keydown', (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('[data-hide-rule]')) { e.preventDefault(); e.target.click(); }
 });
 $('#ruleChips').addEventListener('click', (e) => {
   const b = e.target.closest('[data-show-rule]');
