@@ -107,6 +107,7 @@ type App struct {
 	domains     *domainMap
 	beh         *behaviour      // connection habits per device (behaviour.go)
 	ags         []*agServer     // AdGuard Home servers, optional, up to three (adguard.go)
+	sink        *sinkCfg        // the sinkhole's fake server, nil when SINK is not set (sink.go)
 	dnsServers  map[string]bool // AdGuard servers in the settings: they ask upstream DNS themselves (dnsknown.go)
 	subnetDNS   []subnetDNS     // per subnet, the resolvers DHCP hands out
 	crowdsec    CrowdSec

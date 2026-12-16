@@ -28,7 +28,8 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 - **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
   (close one with a click), **pause internet** per device, now or on a weekly **schedule**
   (e.g. no internet 21:00–07:00 on school nights), and **watched devices** that notify you
-  when they go offline or come back
+  when they go offline or come back, and a **sinkhole** per device: traffic to chosen IPs, networks or
+  domains goes to a fake server in fwdash instead, so a device that phones home thinks it got through
 - **Exposure**: port forwards and WAN rules that let traffic in
 - Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
   DHCP pool usage, temperature, services (with restart), certificate expiry, logins,
@@ -112,7 +113,8 @@ installs anything.
 
 Needed for the actions (Block IP, pause internet, GeoIP edit, unban, service restart,
 closing connections): Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,
-Services: restart, CrowdSec decisions.
+Services: restart, CrowdSec decisions. The sinkhole also needs Firewall: NAT: Port Forward and
+Firewall: NAT: Outbound.
 
 OPNsense has no read-only privilege for aliases and rules, so "Edit" is needed even just to read them.
 Every action that changes the firewall asks for confirmation in the UI first.
@@ -150,6 +152,7 @@ Open `http://<docker-host>:8084`.
 | `ADGUARD_URL` | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`: per-device domains and "new today". Empty: fwdash reads the Unbound query log of OPNsense instead (if Unbound's query logging is on) |
 | `ADGUARD_USER` / `ADGUARD_PASSWORD` | (empty) | the AdGuard Home login |
 | `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD`, for devices that use a second DNS server. Each is optional and read on its own; a query one server passes on to another is counted once, for the device that asked |
+| `SINK` | (empty) | turns on the **sinkhole**: `<docker host IPv4>:<port>`, e.g. `192.168.1.2:8085`, with that port mapped for TCP and UDP in `ports:` (`"8085:8085/tcp"` and `"8085:8085/udp"`). See "Good to know" |
 | `TZ` | UTC | time zone, e.g. `Europe/Brussels`: for quiet hours, schedules, day and month totals and reports |
 | `HTTP_PORT` | `8080` | port inside the container. Change the left side of `ports:` in `docker-compose.yml` to use another port on the host |
 | `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated, e.g. `fwdash.home.lan`. IP addresses and `localhost` always work. Any other name gets an error page: this stops a web page from reaching fwdash through a DNS name it controls (DNS rebinding) |
@@ -166,6 +169,17 @@ Notification channels, alert rules and quiet hours are set in the web UI (bell i
   (`fwdash_paused`, `fwdash_lan_nets`) and one block rule on your inside interfaces.
   Schedules use the same alias; fwdash adds and removes the device at the set times, so it
   must be running for a schedule to start or end.
+- **Sinkhole** (with `SINK` set): per device, a list of IPv4 addresses, networks and domains.
+  Traffic from the device to them (TCP and UDP on any port, and ping) is redirected to fwdash's
+  fake server: TCP connections are accepted (plain HTTP gets an empty `200 OK`), UDP is
+  dropped quietly. HTTPS fails at the certificate check; most devices treat that as a server
+  problem and retry. On first use for a device, after you confirm, fwdash creates an alias
+  `fwdash_sink_<ip>` and two port forwards for that device, and once one outbound NAT rule
+  (the way back for devices on the same network as the docker host; outbound NAT must be on
+  hybrid or manual). Removing the device's last destination deletes them again. A domain is
+  resolved by OPNsense, and with AdGuard Home fwdash also adds the addresses the device itself
+  was given for the domain and its subdomains. Large services share addresses, so other sites
+  on the same address are sinkholed too for that device.
 - A watched device counts as offline when it has left the firewall ARP table for 3 minutes.
   OPNsense keeps an idle device there for up to 20 minutes, so the alert can take that long.
 - **Block this IP** adds addresses to an alias `fwdash_blocklist`. On first use, after you

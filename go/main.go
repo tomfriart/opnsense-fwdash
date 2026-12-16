@@ -67,6 +67,18 @@ func main() {
 	}
 	app.proxies = proxies
 	app.ags = adguardServers(os.Getenv, env("OPNSENSE_INSECURE_TLS", "false") == "true")
+	if app.sink, err = parseSink(os.Getenv("SINK")); err != nil {
+		log.Fatal(err)
+	}
+	if app.sink != nil {
+		go func() {
+			addr := ":" + strconv.Itoa(app.sink.Port)
+			log.Printf("sink: listening on %s, OPNsense sends to %s:%d", addr, app.sink.IP, app.sink.Port)
+			if err := runSink(ctx, addr); err != nil {
+				log.Printf("sink: %v (sinkhole off)", err)
+			}
+		}()
+	}
 
 	storeDone := make(chan struct{})
 	go func() { st.Run(ctx); close(storeDone) }()

@@ -18,6 +18,9 @@ services:
       - no-new-privileges:true
     ports:
       - "8084:8080"            # web UI on http://<docker-host>:8084
+      # optional, for the sinkhole (SINK below): the fake server, TCP and UDP
+      # - "8085:8085/tcp"
+      # - "8085:8085/udp"
     environment:
       # ---- your OPNsense firewall ----
       # address of the OPNsense web GUI / API: an IP, IP:port, or a full https:// URL
@@ -48,6 +51,9 @@ services:
       # ADGUARD3_URL: ""
       # ADGUARD3_USER: ""
       # ADGUARD3_PASSWORD: ""
+      # optional: sinkhole, a fake server for devices you do not want to phone home.
+      # <docker-host IP>:<port>, with the port mapped above
+      # SINK: "192.168.1.2:8085"
     volumes:
       - ./data:/data           # database, GeoIP files and backups
       # when building yourself: serve the page from this folder, so edits need no rebuild
