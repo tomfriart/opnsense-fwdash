@@ -10,21 +10,22 @@ import (
 
 // More holds the state for this batch, guarded by a.mu.
 type More struct {
-	Exposure  []Exposed          `json:"exposure"`
-	Logins    []Login            `json:"logins"`
-	Certs     []Cert             `json:"certs"`
-	Services  []Service          `json:"services"`
-	IfHealth  []IfHealth         `json:"ifHealth"`
-	Pools     []Pool             `json:"pools"`
-	Temps     []Temp             `json:"temps"`
-	Paused    map[string]int64   `json:"paused"` // ip -> until (ms), 0 = until resumed
-	Rules     []CustomRule       `json:"customRules"`
-	Limits    map[string]float64 `json:"limits"`    // ip -> GB per month
-	WgQuiet   map[string]bool    `json:"wgQuiet"`   // "tunnel/peer" -> no offline alert (phones, laptops)
-	Watch     map[string]bool    `json:"watch"`     // mac -> notify when it goes offline / comes back
-	Schedules []PauseSchedule    `json:"schedules"` // pause internet at set times
-	SchedOn   map[string]int64   `json:"schedOn"`   // ip -> end (ms) of the schedule blocking it now
-	SchedSkip map[string]int64   `json:"schedSkip"` // schedule id -> allowed until (ms), "allow until it ends"
+	Exposure  []Exposed             `json:"exposure"`
+	Logins    []Login               `json:"logins"`
+	Certs     []Cert                `json:"certs"`
+	Services  []Service             `json:"services"`
+	IfHealth  []IfHealth            `json:"ifHealth"`
+	Pools     []Pool                `json:"pools"`
+	Temps     []Temp                `json:"temps"`
+	Paused    map[string]int64      `json:"paused"` // ip -> until (ms), 0 = until resumed
+	Rules     []CustomRule          `json:"customRules"`
+	Limits    map[string]float64    `json:"limits"`    // ip -> GB per month
+	WgQuiet   map[string]bool       `json:"wgQuiet"`   // "tunnel/peer" -> no offline alert (phones, laptops)
+	Watch     map[string]bool       `json:"watch"`     // mac -> notify when it goes offline / comes back
+	Schedules []PauseSchedule       `json:"schedules"` // pause internet at set times
+	SchedOn   map[string]int64      `json:"schedOn"`   // ip -> end (ms) of the schedule blocking it now
+	SchedSkip map[string]int64      `json:"schedSkip"` // schedule id -> allowed until (ms), "allow until it ends"
+	Sinkhole  map[string][]SinkDest `json:"sinkhole"`  // device ip -> destinations sent to the sink
 }
 
 func (a *App) loadMore() {
@@ -56,6 +57,11 @@ func (a *App) loadMore() {
 	if m.Limits == nil {
 		m.Limits = map[string]float64{}
 	}
+	m.Sinkhole = map[string][]SinkDest{}
+	json.Unmarshal([]byte(a.st.Setting("sinkhole")), &m.Sinkhole)
+	if m.Sinkhole == nil {
+		m.Sinkhole = map[string][]SinkDest{}
+	}
 	a.compileRules()
 }
 
@@ -86,6 +92,8 @@ func (a *App) sendMore(kind string) {
 		v = map[string]any{"schedules": m.Schedules, "on": m.SchedOn, "skip": m.SchedSkip}
 	case "limits":
 		v = m.Limits
+	case "sinkhole":
+		v = m.Sinkhole
 	}
 	a.hub.Send(kind, v) // Send encodes v right away: keep the lock until then
 	a.mu.RUnlock()
