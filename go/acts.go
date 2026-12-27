@@ -219,6 +219,8 @@ func (a *App) handleAct(w http.ResponseWriter, r *http.Request) {
 	// the phone may hang up early: finish what was started
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 40*time.Second)
 	defer cancel()
+	c, noted := a.actChange(x)
+	was := a.before(c)
 	if err := a.doAct(ctx, x); err != nil {
 		a.st.giveBack(code)
 		log.Printf("notification button: %s %s failed: %v", x.Kind, x.Target, err)
@@ -226,6 +228,10 @@ func (a *App) handleAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("notification button: %s %s, from %s", x.Kind, x.Target, hostOnly(r.RemoteAddr))
+	if noted {
+		a.noteChange(c, "a button in ntfy", was, nil, "ok")
+		a.sendChanges() // the history on the page looks again
+	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -243,15 +249,7 @@ func (a *App) doAct(ctx context.Context, x Act) error {
 	case "approve":
 		return a.approveDevice(ctx, x.Target)
 	case "pause":
-		a.mu.RLock()
-		ip := ""
-		for _, l := range a.leases {
-			if l.MAC == x.Target {
-				ip = l.IP
-			}
-		}
-		a.mu.RUnlock()
-		p := net.ParseIP(ip)
+		p := net.ParseIP(a.leaseIP(x.Target))
 		if p == nil {
 			return fmt.Errorf("this device is not on the network now")
 		}

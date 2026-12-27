@@ -30,6 +30,8 @@ type Change struct {
 	At    int64           `json:"at"`
 	Error string          `json:"error,omitempty"` // why it did not work last time
 	Saved bool            `json:"saved,omitempty"` // OPNsense has it, but did not apply it yet: see retryApply
+
+	Undoes string `json:"undoes,omitempty"` // the change in the history that this takes back
 }
 
 type changeStep struct {
@@ -122,6 +124,7 @@ func (a *App) changeRoutes(mux *http.ServeMux) {
 	}
 	mux.HandleFunc("/api/changes", a.handleChanges)
 	mux.HandleFunc("/api/changes/apply", a.handleApplyChanges)
+	mux.HandleFunc("/api/changes/log", a.handleChangeLog)
 }
 
 func (a *App) loadChanges() {
@@ -151,7 +154,7 @@ func (a *App) saveChanges() error {
 	return a.st.SetSetting("changes", string(b))
 }
 
-// POST {"add":[{path, body, about}]}, {"remove":[ids]} or {"clear":true}
+// POST {"add":[{path, body, about}]}, {"undo":id} (from the history), {"remove":[ids]} or {"clear":true}
 func (a *App) handleChanges(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		writeJSON(w, a.changesNow())
@@ -159,6 +162,7 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	var q struct {
 		Add    []Change `json:"add"`
+		Undo   string   `json:"undo"`
 		Remove []string `json:"remove"`
 		Clear  bool     `json:"clear"`
 	}
@@ -166,9 +170,17 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, "bad request")
 		return
 	}
+	if q.Undo != "" {
+		c := a.undoChange(r.Context(), q.Undo)
+		if c == nil {
+			jsonErr(w, http.StatusConflict, "this can no longer be undone")
+			return
+		}
+		q.Add = append(q.Add, *c)
+	}
 	for _, x := range q.Add {
 		var o map[string]any
-		if _, ok := changeWhen[x.Path]; !ok || len(x.Body) > 32<<10 || json.Unmarshal(x.Body, &o) != nil || o == nil || len(x.About) > 300 {
+		if _, ok := changeWhen[x.Path]; !ok || len(x.Body) > 32<<10 || json.Unmarshal(x.Body, &o) != nil || o == nil || len(x.About) > 300 || len(x.Undoes) > 64 {
 			jsonErr(w, 400, "this cannot go on the list of changes")
 			return
 		}
@@ -200,7 +212,7 @@ func (a *App) handleChanges(w http.ResponseWriter, r *http.Request) {
 		k := changeKey(x)
 		blocked = drop(func(y Change) bool { return changeKey(y) == k }) || blocked
 		c.n++
-		c.list = append(c.list, Change{ID: strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatInt(c.n, 36), Path: x.Path, Body: x.Body, About: x.About, At: time.Now().UnixMilli()})
+		c.list = append(c.list, Change{ID: strconv.FormatInt(time.Now().UnixMilli(), 36) + "-" + strconv.FormatInt(c.n, 36), Path: x.Path, Body: x.Body, About: x.About, Undoes: x.Undoes, At: time.Now().UnixMilli()})
 	}
 	var err error
 	code := 400
@@ -246,7 +258,8 @@ func (a *App) handleApplyChanges(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, http.StatusForbidden, "there is no password")
 		return
 	}
-	if err := a.auth.verify(clientOf(r), q.Password); err != nil {
+	from := a.auth.from(r)
+	if err := a.auth.verify(from, q.Password, "applying changes"); err != nil {
 		passErr(w, err)
 		return
 	}
@@ -280,13 +293,13 @@ func (a *App) handleApplyChanges(w http.ResponseWriter, r *http.Request) {
 	}
 	c.wg.Add(1)
 	c.mu.Unlock()
-	log.Printf("changes: %s applies %d", clientOf(r), len(todo))
+	log.Printf("changes: %s applies %d", from, len(todo))
 	a.sendChanges()
-	go a.applyChanges(todo)
+	go a.applyChanges(todo, a.named(from.addr))
 	writeJSON(w, a.changesNow())
 }
 
-func (a *App) applyChanges(todo []Change) {
+func (a *App) applyChanges(todo []Change, who string) {
 	c := &a.changes
 	defer c.wg.Done()
 	c.applyMu.Lock()
@@ -323,7 +336,8 @@ func (a *App) applyChanges(todo []Change) {
 	for ; i < len(todo) && changeWhen[todo[i].Path] < 2; i++ {
 		step(i, "busy", "")
 		b.next()
-		err := a.doChange(ctx, todo[i])
+		was := a.before(todo[i])
+		answer, err := a.doChange(ctx, todo[i])
 		switch {
 		case err != nil:
 			log.Printf("changes: %s failed: %v", todo[i].Path, err)
@@ -333,8 +347,10 @@ func (a *App) applyChanges(todo []Change) {
 			}
 		case b.asked || b.wrote || owed:
 			waits = append(waits, i)
+			a.noteChange(todo[i], who, was, answer, "saved")
 			step(i, "saved", "")
 		default:
+			a.noteChange(todo[i], who, was, answer, "ok")
 			step(i, "ok", "")
 		}
 	}
@@ -350,6 +366,7 @@ func (a *App) applyChanges(todo []Change) {
 			c.left = b
 		} else {
 			a.st.SetSetting(owedKey, "")
+			a.notedApplied()
 		}
 		for _, k := range waits {
 			if err != nil {
@@ -368,10 +385,12 @@ func (a *App) applyChanges(todo []Change) {
 	}
 	for ; i < len(todo); i++ {
 		step(i, "busy", "")
-		if err := a.doChange(base, todo[i]); err != nil {
+		was := a.before(todo[i])
+		if answer, err := a.doChange(base, todo[i]); err != nil {
 			log.Printf("changes: %s failed: %v", todo[i].Path, err)
 			step(i, "bad", err.Error())
 		} else {
+			a.noteChange(todo[i], who, was, answer, "ok")
 			step(i, "ok", "")
 		}
 	}
@@ -433,6 +452,7 @@ func (a *App) applyLeft() (done bool) {
 		}
 		log.Printf("changes: OPNsense applied what was saved")
 		a.st.SetSetting(owedKey, "")
+		a.notedApplied()
 	} // else a new run did it
 	c.left, c.trying = nil, false
 	c.mu.Lock()
@@ -466,7 +486,7 @@ func (w *answer) Header() http.Header         { return w.h }
 func (w *answer) WriteHeader(code int)        { w.code = code }
 func (w *answer) Write(p []byte) (int, error) { return w.b.Write(p) }
 
-func (a *App) doChange(ctx context.Context, c Change) (err error) {
+func (a *App) doChange(ctx context.Context, c Change) (body []byte, err error) {
 	defer func() {
 		if x := recover(); x != nil { // one change must not take fwdash down, or leave the list busy for ever
 			err = fmt.Errorf("fwdash could not do this: %v", x)
@@ -474,11 +494,11 @@ func (a *App) doChange(ctx context.Context, c Change) (err error) {
 	}()
 	h := a.changes.do[c.Path]
 	if h == nil {
-		return errors.New("unknown change")
+		return nil, errors.New("unknown change")
 	}
 	r, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Path, bytes.NewReader(c.Body))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	w := &answer{h: http.Header{}, code: 200}
 	h(w, r)
@@ -490,16 +510,16 @@ func (a *App) doChange(ctx context.Context, c Change) (err error) {
 	json.Unmarshal(w.b.Bytes(), &res)
 	switch {
 	case w.code != 200 && res.Error != "":
-		return errors.New(res.Error)
+		return nil, errors.New(res.Error)
 	case w.code != 200:
-		return fmt.Errorf("fwdash answered %d", w.code)
+		return nil, fmt.Errorf("fwdash answered %d", w.code)
 	case res.OK != nil && !*res.OK:
 		if res.Result == "" {
 			res.Result = "OPNsense did not do it"
 		}
-		return errors.New(res.Result)
+		return nil, errors.New(res.Result)
 	}
-	return nil
+	return w.b.Bytes(), nil
 }
 
 // ---------- one apply for many changes ----------

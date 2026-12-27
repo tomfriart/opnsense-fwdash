@@ -87,13 +87,16 @@ periods. Coming from version 1? Read [the note about that](#3-run-it) before you
   that uses a GeoIP alias is read, allow-lists and block-lists together. Select a country to allow or
   block it. **Exceptions** are shown too: addresses in a blocked country that a rule placed above the
   GeoIP block lets in anyway
-- **Traffic per device**, top talkers and a live "who talks to whom" flow chart
+- **Traffic per device**, stacked so you see the total and who uses it, top talkers and a live "who
+  talks to whom" flow chart
 - **Devices** from DHCP with names, maker and new-device detection, their live connections (close one
   with a click), **pause internet** now or on a weekly schedule, **watched devices** that notify you
   when they go offline or come back, and a **sinkhole** per device: traffic to chosen addresses,
   networks or names goes to a fake server in fwdash instead
 - **A list of changes**: what you block, allow, pause, sinkhole, approve or restart waits in a list until
   you apply it with your password. OPNsense then applies everything at once, and you see each step
+- **History with undo**: what fwdash changed, when and from which device. An undo goes on the same list.
+  You find it on the OPNsense tab under Configuration changes, and in the Changes window
 - **New devices held back** (off by default): on the networks you choose, a device that was never seen
   before has no internet until you approve it, on the page or from your phone
 - **New behaviour**: after 3 days of learning what each device normally does, a device that uses a
@@ -217,6 +220,9 @@ the page can choose it. The browser warns about fwdash's self-signed certificate
 - **Password**: opens the page and applies changes on OPNsense. Change it in the settings. If you forgot
   it, run `docker exec -it fwdash /fwdash password` on the Docker host: it asks for a new one and signs
   out every device
+- **Wrong passwords**: after five in a row the address has to wait a minute, and you get a notification
+  that says where they came from. This also works behind a reverse proxy on OPNsense itself; for one
+  elsewhere, set `TRUSTED_PROXIES`
 - **Certificate**: upload your own (`.pfx`, `.p12` or `.pem`) in the settings, or go back to the
   self-signed one there. An `http://` address is sent on to `https://`
 
@@ -281,7 +287,7 @@ secret). Use one or the other, not both.
 | `OPNSENSE_KEY` *, `OPNSENSE_SECRET` * | (required) | API key and secret |
 | `OPNSENSE_TLS_FINGERPRINT` | (empty) | SHA-256 of OPNsense's certificate: only that certificate is trusted, so a self-signed one is safe to use. `docker compose run --rm fwdash probe` shows it; compare it with OPNsense before you use it |
 | `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts any certificate, so someone in between could read the key. Not needed with a fingerprint. It also applies to the AdGuard Home servers |
-| `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel |
+| `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat, and who typed a wrong password for fwdash. Empty: for threats any address on a WireGuard or OpenVPN tunnel, for passwords only OPNsense itself |
 | `ADGUARD_URL` *, `ADGUARD_USER` *, `ADGUARD_PASSWORD` * | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`. Empty: fwdash reads the Unbound query log instead, if that is on |
 | `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD` |
 | `SINK` | (empty) | turns on the sinkhole: `<docker host IPv4>:<port>`, e.g. `192.168.1.2:8085`, with that port mapped for TCP and UDP in `ports:` |

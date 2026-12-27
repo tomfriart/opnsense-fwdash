@@ -122,14 +122,23 @@ func (a *App) handleWatch(w http.ResponseWriter, r *http.Request) {
 			delete(a.watch.alerted, mac)
 		}
 	}
-	b, _ := json.Marshal(a.more.Watch)
 	a.mu.Unlock()
-	if err := a.st.SetSetting("watch", string(b)); err != nil {
+	if err := a.saveWatch(); err != nil {
 		jsonErr(w, 500, err.Error())
 		return
 	}
-	a.sendMore("watch")
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *App) saveWatch() error {
+	a.mu.RLock()
+	b, _ := json.Marshal(a.more.Watch)
+	a.mu.RUnlock()
+	if err := a.st.SetSetting("watch", string(b)); err != nil {
+		return err
+	}
+	a.sendMore("watch")
+	return nil
 }
 
 // ---------- pause schedules ----------

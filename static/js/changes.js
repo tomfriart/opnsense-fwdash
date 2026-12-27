@@ -1,6 +1,7 @@
 // What you change on OPNsense waits in a list until you apply it with your password
 // (go/changes.go). The list is kept on the server, so every device shows the same one.
-import { h, icon, iconBtn, btn, link, morph, keep, plural, tag, note, say } from './dom.js';
+// What was applied is in the history (go/changelog.go), where it can be undone.
+import { h, icon, iconBtn, btn, link, morph, keep, plural, tag, note, empty, reading, say, at } from './dom.js';
 import { S, api, post, live, changed, onEvent, nameOf, cname } from './state.js';
 import { drawer } from './sheet.js';
 
@@ -11,7 +12,8 @@ const take = (v) => { S.changes = v; changed('changes'); };
 const who = (ip) => nameOf(ip) || S.devices.find((d) => d.ip === ip)?.name || ip;
 
 // ---------- what a change is, in words ----------
-export const forHow = (min) => (min ? `For ${min < 60 ? min + ' minutes' : plural(min / 60, 'hour')}, from when you apply` : 'Until you resume it');
+const span = (min) => (min < 60 || min % 60 ? plural(min, 'minute') : plural(min / 60, 'hour'));
+export const forHow = (min) => (min ? `For ${span(min)}, from when you apply` : 'Until you resume it');
 function words({ path, body: b, about }) {
   switch (path) {
     case '/api/block': return b.remove ? [`Stop blocking ${b.ip}`, nameOf(b.ip) || 'Address on the internet'] : [`Block ${b.ip}`, b.setup ? 'The first one, so this also makes the alias fwdash_blocklist and a rule at the top of WAN that blocks it' : nameOf(b.ip) || 'Address on the internet'];
@@ -52,9 +54,10 @@ function tell(title, sub, tone, ...buttons) {
 
 // ---------- the list ----------
 // puts one or more changes on the list; the last one is what you asked for, the others make it possible
-export async function queue(...add) {
-  const l = add.map(([path, body, about]) => ({ path, body, about })), had = new Set(S.changes.list.map((c) => c.id));
-  take(await post(LIST, { add: l }));
+export const queue = (...add) => put({ add: add.map(([path, body, about]) => ({ path, body, about })) });
+async function put(what) {
+  const had = new Set(S.changes.list.map((c) => c.id));
+  take(await post(LIST, what));
   const mine = S.changes.list.filter((c) => !had.has(c.id)), last = mine.at(-1);
   if (!last || shown()) return;
   tell(words(last)[0], 'Added to the pending changes', 'ok', ['Undo', () => drop(mine.map((c) => c.id))], ['Show', openChanges]);
@@ -64,7 +67,7 @@ async function drop(ids) {
   try { take(await post(LIST, { remove: ids })); } catch (e) { tell('Not taken out', e.message, 'bad'); }
 }
 async function discard() {
-  const old = S.changes.list.map(({ path, body, about }) => ({ path, body, about }));
+  const old = S.changes.list.map(({ path, body, about, undoes }) => ({ path, body, about, undoes }));
   try { take(await post(LIST, { clear: true })); } catch (e) { tell('Not discarded', e.message, 'bad'); return; }
   view?.d.close();
   tell(`${plural(old.length, 'change')} discarded`, '', 'ok', ['Undo', async () => { try { take(await post(LIST, { add: old })); } catch (e) { tell('Not put back', e.message, 'bad'); } }]);
@@ -145,12 +148,12 @@ function paint() {
   const mine = run && view.run === run.id, failed = mine ? run.steps.filter((c) => c.state === 'bad') : [];
   if (mine && !failed.length && !list.length) {
     d.title(`${plural(run.steps.length, 'change')} applied`, `OPNsense uses ${run.steps.length === 1 ? 'it' : 'them'} now`);
-    morph(root, h('ul', { class: 'rows mid' }, run.steps.map((c) => line(c, 'ok'))), foot(btn('Close', () => d.close(), { class: 'grow1' })));
+    morph(root, h('ul', { class: 'rows mid' }, run.steps.map((c) => line(c, 'ok'))), before(), foot(btn('Close', () => d.close(), { class: 'grow1' })));
     return;
   }
   if (!list.length) {
     d.title('No pending changes', '');
-    morph(root, note('What you block, allow, pause or sinkhole waits here until you apply it.'));
+    morph(root, note('What you block, allow, pause or sinkhole waits here until you apply it.'), before());
     return;
   }
   if (mine) d.title(`${run.steps.length - failed.length} of ${plural(run.steps.length, 'change')} applied`, `${list.length} still pending`);
@@ -158,10 +161,45 @@ function paint() {
   const done = mine ? run.steps.filter((c) => c.state !== 'bad') : [];
   if (view.ask) { view.form ||= passForm(); view.form.yes.textContent = `Apply ${plural(list.length, 'change')}`; }
   morph(root, h('ul', { class: 'rows mid' }, done.map((c) => line(c, 'ok')), list.map((c) => line(c, mine && c.error ? 'bad' : mine ? 'wait' : '', away(c)))),
-    list.some((c) => c.path.endsWith('/setup') || c.body.setup || /^\/api\/sinkhole/.test(c.path)) ? note('Applying rules on OPNsense also applies other changes that are still waiting there, if there are any.') : null,
+    list.some((c) => c.path.endsWith('/setup') || c.body.setup || /^\/api\/sinkhole/.test(c.path)) ? note('Applying rules on OPNsense also applies other changes that are still waiting there, if there are any.') : null, view.ask ? null : before(),
     foot(view.ask ? keep(view.form) : [btn('Discard all', discard), btn(failed.length ? 'Try again' : 'Apply', () => { view.ask = true; view.form = null; paint(); view.form.pw.focus(); }, { class: 'main grow1' })]));
 }
+const before = () => h('p', { class: 'note' }, link('Applied before', openHistory));
 const AFTER = new Set(['/api/crowdsec/unban', '/api/service']);
+
+// ---------- what fwdash changed before ----------
+export function history(box) {
+  let list = null, more = false, wrong = '', asked = 0;
+  const load = async (older) => {
+    const n = ++asked;
+    try {
+      const v = await api(`${LIST}/log?` + (older ? `before=${list.at(-1).n}` : `max=${Math.min(200, Math.max(50, list?.length || 0))}`));
+      if (n !== asked) return;
+      list = older ? [...list, ...v.list] : v.list; more = v.more; wrong = '';
+    } catch (e) { if (n !== asked) return; wrong = e.message; }
+    draw();
+  };
+  const about = (c) => (c.path === '/api/pause' && !c.body.resume ? (c.body.minutes ? `For ${span(c.body.minutes)}` : 'Until resumed') : c.path === '/api/schedules' || c.path === '/api/sinkhole' ? words(c)[1] : '');
+  const right = (c) => {
+    const w = S.changes.list.find((q) => q.undoes === c.id);
+    return w ? h('span', { class: 'waits' }, tag('bad', 'Undo pending'), running() ? null : link('Cancel', () => drop([w.id]), { 'aria-label': 'Cancel: ' + words(w)[0] })) : c.undone ? tag('', 'Undone') : c.state === 'saved' ? tag('warn', 'Not in use yet') : c.canUndo && !running() ? h('span', { class: 'waits' }, link('Undo', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { await put({ undo: c.id }); } catch (x) { tell('Not added', x.message, 'bad'); load(); }
+      b.disabled = false;
+    }, { 'aria-label': 'Undo: ' + words(c)[0] })) : null;
+  };
+  const draw = () => morph(box, wrong ? note('The history could not be read: ' + wrong) : !list ? reading() : !list.length ? empty('Nothing yet. What you apply from now on is listed here, and you can undo it.')
+    : [h('ul', { class: 'rows mid' }, list.map((c) => { const [t] = words(c), a = about(c); return h('li', { 'data-key': c.id }, h('div', { class: 'grow1' }, h('b', {}, t), a ? h('small', {}, a) : null, h('small', {}, `${at(c.ts)}, from ${c.who}`)), right(c)); })),
+      more ? h('div', { class: 'acts2' }, btn('Show older', () => load(true))) : null]);
+  draw();
+  live(box, ['changes', 'paused', 'schedules'], () => { draw(); if (!running()) load(); }, { always: true });
+}
+function openHistory() {
+  const root = h('div', { class: 'chgs' });
+  drawer('Applied before', 'What fwdash changed on OPNsense', root);
+  history(root);
+}
 
 // ---------- the button at the top ----------
 export function changesButton(instead) {

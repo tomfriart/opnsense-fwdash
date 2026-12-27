@@ -19,10 +19,11 @@ import (
 )
 
 type visitor struct {
-	t  *testing.T
-	h  http.Handler
-	ck map[string]string
-	ip string
+	fwd []string // X-Forwarded-For
+	t   *testing.T
+	h   http.Handler
+	ck  map[string]string
+	ip  string
 }
 
 func (v *visitor) do(method, path, body string) *httptest.ResponseRecorder {
@@ -30,6 +31,9 @@ func (v *visitor) do(method, path, body string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, strings.NewReader(body))
 	if v.ip != "" {
 		r.RemoteAddr = v.ip + ":1234"
+	}
+	if v.fwd != nil {
+		r.Header["X-Forwarded-For"] = v.fwd
 	}
 	for k, x := range v.ck {
 		r.AddCookie(&http.Cookie{Name: k, Value: x})
@@ -196,7 +200,7 @@ func TestLockoutHoldsAgainstParallelGuesses(t *testing.T) {
 	for range 300 {
 		wg.Go(func() {
 			<-start
-			if au.verify("192.0.2.1", "wrong") == errWrongPass {
+			if au.verify(caller{addr: "192.0.2.1"}, "wrong", "") == errWrongPass {
 				tried.Add(1)
 			}
 		})
@@ -224,9 +228,9 @@ func TestPasswordOfTheVariablesIsTakenOverOnce(t *testing.T) {
 	t.Setenv("WEB_PASSWORD_FILE", filepath.Join(d, "p"))
 	au, err := webAuth(false)
 	must(t, err)
-	must(t, au.verify("x", "hunter2"))
+	must(t, au.verify(caller{addr: "x"}, "hunter2", ""))
 	must(t, writePassword(au.path, "changed later"))
-	if au, err = webAuth(false); err != nil || au.verify("x", "hunter2") == nil || au.verify("x", "changed later") != nil {
+	if au, err = webAuth(false); err != nil || au.verify(caller{addr: "x"}, "hunter2", "") == nil || au.verify(caller{addr: "x"}, "changed later", "") != nil {
 		t.Fatalf("the variable won: %v", err)
 	}
 	must(t, os.Remove(filepath.Join(d, "p"))) // no longer needed

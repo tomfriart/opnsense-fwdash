@@ -293,10 +293,10 @@ const tops = {
 // ---------- traffic per device ----------
 const clients = {
   title: 'Traffic per device', w: 8, h: 6, full: 'traffic', period: true,
-  opts: [{ k: 'dir', label: 'Direction', type: 'seg', def: 'down', of: [['down', 'Download'], ['up', 'Upload']] }, { ...NET, of: () => NET.of().map(([x, t]) => [x, x === 'WAN' ? 'All devices' : t]) }],
+  opts: [{ k: 'graph', label: 'Graph', type: 'seg', def: 'stack', of: [['stack', 'Stacked'], ['line', 'Lines']] }, { k: 'dir', label: 'Direction', type: 'seg', def: 'down', of: [['down', 'Download'], ['up', 'Upload']] }, { ...NET, of: () => NET.of().map(([x, t]) => [x, x === 'WAN' ? 'All devices' : t]) }],
   build(b, o) {
     let dir = o.get('dir'), want = o.get('net'), net = want, last = [];
-    const w = o.view, traffic = () => (isLive(w) ? S.traffic : w.hist?.traffic || {});
+    const stack = o.get('graph') !== 'line', w = o.view, traffic = () => (isLive(w) ? S.traffic : w.hist?.traffic || {});
     const leg = h('div', { class: 'legend' }), nets = pick('Interface', (v) => { want = v; o.put('net', v); again(); });
     const c = chart(() => {
       const ser = isLive(w) ? S.clientSer : w.hist?.clientSer || [];
@@ -304,6 +304,7 @@ const clients = {
       const only = net && net !== 'WAN' ? new Set([...S.devices.filter((d) => d.iface === net), ...S.talkers.filter((d) => d.iface === net)].map((d) => d.ip)) : null, sum = {};
       for (const x of ser) for (const a in x[dir]) if (!only || only.has(a)) sum[a] = (sum[a] || 0) + x[dir][a];
       const top = Object.keys(sum).filter((a) => a !== 'other').sort((x, y) => sum[y] - sum[x]).slice(0, 5), col = colours(top), rest = ser.map((x) => { let v = 0; for (const a in x[dir]) if (!top.includes(a) && (!only || only.has(a))) v += x[dir][a]; return v; });
+      if (stack) top.sort((x, y) => col(x).localeCompare(col(y))); // everybody keeps their place, also when another becomes the biggest
       const series = top.map((a) => ({ name: nameOf(a) || a, ip: a, color: col(a), v: ser.map((x) => x[dir][a] || 0) }));
       if (rest.some((v) => v)) series.push({ name: 'Other devices', color: 'var(--other)', v: rest });
       // the interface itself, measured apart from the devices: the nearest sample of each moment
@@ -313,9 +314,9 @@ const clients = {
         while (j < tr.length - 1 && tr[j + 1].ts <= x.ts) j++; return Math.abs(tr[j].ts - x.ts) < 15e3 ? tr[j][field] : null;
       }) }); }
       last = series;
-      return { t: ser.map((x) => x.ts), step: isLive(w) ? 5000 : w.hist.step * 1000, kind: 'line', unit: 'bps', log: true, rolling: isLive(w), series };
+      return { t: ser.map((x) => x.ts), step: isLive(w) ? 5000 : w.hist.step * 1000, kind: stack ? 'area' : 'line', unit: 'bps', log: !stack, rolling: isLive(w), series };
     }, { label: 'Traffic per device' });
-    b.append(h('div', { class: 'tools' }, seg('Direction', this.opts[0].of, dir, (v) => { dir = v; o.put('dir', v); again(); }), nets), c, leg);
+    b.append(h('div', { class: 'tools' }, seg('Direction', this.opts[1].of, dir, (v) => { dir = v; o.put('dir', v); again(); }), nets), c, leg);
     const again = live(b, ['clients', ...w.on, 'names'], () => {
       const names = netNames(traffic());
       net = !names.length || names.includes(want) ? want : names[0];

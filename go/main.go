@@ -130,6 +130,7 @@ func main() {
 	if app.auth, err = webAuth(certs != nil); err != nil {
 		log.Fatal(err)
 	}
+	app.watchSignIns(app.auth)
 	app.auth.next = app.Routes(noCache(pageFiles(staticDir)))
 	go app.auth.watch(ctx)
 	g := newGuard(app.auth, os.Getenv("ALLOWED_HOSTS")+","+os.Getenv("WEB_HOSTNAME"))

@@ -317,3 +317,8 @@ h3>.tag:first-child{margin-left:8px}.ask{margin:12px 0}.sheet-body .note+form.in
 @media (prefers-reduced-motion:reduce){.spin,.btn.busy::before{animation-duration:3s}.reads.empty::before,:root.filling .panel::before,:root.reading .panel[data-period]::before{animation:none;width:100%;opacity:.5}}
 .set .askfor .waits{margin-bottom:8px}
 .passf .inline{margin-top:6px}
+
+/* ---------- Sign out: under the parts of the settings, or in the bar at the top where those do not fit ---------- */
+.signout{display:inline-flex;align-items:center;gap:8px;font-weight:600}.set>nav .signout{margin-top:9px;min-height:44px;position:relative}.set>nav .signout::before{content:"";position:absolute;left:16px;right:16px;top:-5px;border-top:1px solid var(--line)}
+.p-head .signout{display:none}
+@media (max-width:700px),(max-height:820px){.set>nav .signout{display:none}.p-head .signout{display:inline-flex}}

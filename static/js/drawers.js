@@ -155,7 +155,7 @@ function differences(x) {
 }
 
 // ---------- notifications ----------
-const BAD = new Set(['threat_high', 'zenarmor_threat', 'zenarmor_down', 'wan_down', 'service_down', 'login_failed', 'conn_lost']), GOOD = new Set(['weekly_summary', 'login_success', 'firmware_update']);
+const BAD = new Set(['threat_high', 'zenarmor_threat', 'zenarmor_down', 'wan_down', 'service_down', 'login_failed', 'conn_lost', 'fwdash_login']), GOOD = new Set(['weekly_summary', 'login_success', 'firmware_update']);
 const CHANNELS = ['teamsUrl', 'ntfyUrl', 'tgToken', 'discordUrl'];
 export function openNotifications() {
   S.unread = 0; store.set('seen', Date.now()); changed('notify');

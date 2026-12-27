@@ -32,6 +32,7 @@ const TEXT = {
   config_drift: ['An important setting changes', 'Firewall rules, port forwards, aliases, intrusion detection, users, admin access or WireGuard', true],
   service_down: ['A service stops', '', true],
   firmware_update: ['An OPNsense update is available', '', true],
+  fwdash_login: ['Someone types wrong passwords for fwdash', 'After five in a row, with the device they came from', true],
   self_vuln: ['fwdash itself has a known vulnerability', 'Checked once a day'],
   cert_expiry: ['A certificate runs out', 'Of OPNsense or of fwdash itself, also when renewing it failed'],
   weekly_summary: ['A summary of the week'],
@@ -43,7 +44,7 @@ const GROUPS = [
   ['Connection', ['wan_down', 'conn_lost', 'wg_offline']],
   ['Devices', ['new_device', 'quarantine', 'new_country', 'new_behaviour', 'client_bw', 'data_limit', 'dhcp_pool']],
   ['OPNsense', ['config_change', 'config_drift', 'service_down', 'firmware_update', 'cert_expiry']],
-  ['fwdash', ['self_vuln', 'weekly_summary']],
+  ['fwdash', ['fwdash_login', 'self_vuln', 'weekly_summary']],
 ];
 const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation', map: 'World map', pass: 'Password', cert: 'Certificate' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -54,14 +55,22 @@ const setHash = (tab, push) => history[push ? 'pushState' : 'replaceState']({ se
 
 export function openSettings(tab = '', fromHash = false) {
   if (P) { if (TABS[tab]) P.go(tab); return; }
-  const me = P = { go() {}, dirty: () => false, ask() {} };
+  const me = P = { go() {}, dirty: () => false, ask() {}, say() {} };
   me.win = sheet('full settings', 'Settings', {
+    tools: signOut(me, 'btn'), // where the list of parts does not fit: small screens
     leave: () => { if (!me.dirty()) return true; me.ask(); return false; },
     onclose: () => { P = null; if (here()) { if (pushed) history.back(); else history.replaceState(null, '', location.pathname + location.search); } pushed = false; },
   });
+  me.win.el.querySelector('.p-head .iconb').focus(); // not Sign out: Enter would sign you out
   if (!fromHash) { setHash(tab, true); pushed = true; }
   load(me, tab);
 }
+const signOut = (me, cls) => h('button', { type: 'button', class: cls + ' signout', on: { click: async () => {
+  if (me.dirty()) { me.ask(); return; }
+  try { await post('/api/auth/logout', {}); } catch (e) { me.say(e.message); return; }
+  history.replaceState(null, '', location.pathname + location.search); // the next time fwdash opens as usual
+  location.reload();
+} } }, icon('signout', 18), 'Sign out');
 async function load(me, tab) {
   me.win.body.replaceChildren(reading());
   let kids;
@@ -319,6 +328,7 @@ function page(me, x, rules, first) {
       return true;
     } catch (e) { me.go(at); sync(); said(false, e.message); return false; } finally { saveB.disabled = false; }
   }
+  me.say = (text) => said(false, text);
   me.ask = () => { drop.hidden = false; what.textContent = 'Save your changes first?'; bar.hidden = false; saveB.focus(); };
   me.go = (k) => {
     tab = k;
@@ -334,7 +344,7 @@ function page(me, x, rules, first) {
   live(form, ['watch', 'devices', 'muted', 'held'], () => { drawWatched(); drawMuted(); sync(); }, { always: true });
   live(looks, ['prefs'], drawLooks, { always: true });
   live(form, ['changes'], heldChanged, { always: true });
-  return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs)), form), passP.form, certP.form];
+  return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs), signOut(me, 'last')), form), passP.form, certP.form];
 }
 
 // ---------- the password and the certificate: each has a form of its own, outside the big one ----------
@@ -352,9 +362,9 @@ function passPane() {
   const copy = btn('Copy', async () => {
     try { await navigator.clipboard.writeText(COMMAND); copy.lastChild.textContent = 'Copied'; } catch { document.getSelection().selectAllChildren(code); }
   }), code = h('code', {}, COMMAND);
-  const out = btn('Sign out', async () => { try { await post('/api/auth/logout', {}); location.reload(); } catch (e) { msg.show(false, e.message); } });
+
   return { form, el: [h('h3', {}, 'Password'), note('You sign in with it, and you confirm changes on OPNsense with it.'), h('input', { type: 'text', name: 'username', form: 'pwform', autocomplete: 'username', value: 'fwdash', hidden: true }), all,
-    h('div', { class: 'acts2' }, h('button', { type: 'submit', form: 'pwform', class: 'btn main' }, 'Change password'), out), msg,
+    h('div', { class: 'acts2' }, h('button', { type: 'submit', form: 'pwform', class: 'btn main' }, 'Change password')), msg,
     h('div', { class: 'hint' }, h('b', {}, 'Forgot it? Run this on your Docker server:'), h('div', { class: 'inline' }, code, copy), note('It asks for a new password and signs out every device. You can also use it to change the password.'))] };
 }
 const b64 = async (file) => { let t = ''; for (const x of new Uint8Array(await file.arrayBuffer())) t += String.fromCharCode(x); return btoa(t); };

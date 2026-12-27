@@ -5,7 +5,7 @@ import { ip, tone, hiddenCols, PORTS } from './panels-traffic.js';
 import { openChange, openCompare } from './drawers.js';
 import { openSettings } from './settings.js';
 import { showing, limit } from './cards.js';
-import { queue, spot, addBtn } from './changes.js';
+import { queue, spot, addBtn, history } from './changes.js';
 
 const DAY = 864e5;
 const WAITING = 'fwdash asks OPNsense for this shortly after it starts.';
@@ -242,10 +242,17 @@ const vulns = {
 
 const changes = {
   title: 'Configuration changes', w: 4, h: 5, full: 'opnsense',
-  build(b) {
+  opts: [{ k: 'by', label: 'Show', type: 'seg', def: 'all', of: [['all', 'All'], ['fwdash', 'By fwdash']] }],
+  build(b, o) {
+    let by = o.get('by');
+    const out = h('div', {}), mine = h('div', {});
+    let started = false;
+    const pick = () => { mine.hidden = by !== 'fwdash'; out.hidden = !mine.hidden; if (!mine.hidden && !started) { started = true; history(mine); } };
+    b.append(h('div', { class: 'tools' }, seg('Show', this.opts[0].of, by, (v) => { by = v; o.put('by', v); pick(); })), out, mine);
+    pick();
     live(b, ['config', 'clock'], () => {
       const c = S.configs || [];
-      morph(b, c.length ? h('ul', { class: 'rows' }, c.slice(0, 50).map((x) => row('', x.desc || 'Change', `${x.user || 'unknown'}, ${at(x.ts)}`, x.id ? link('What changed', () => openChange(x)) : null, '', { 'data-key': x.id || x.ts }))) : empty(S.configs ? 'No changes recorded.' : WAITING),
+      morph(out, c.length ? h('ul', { class: 'rows' }, c.slice(0, 50).map((x) => row('', x.desc || 'Change', `${x.user || 'unknown'}, ${at(x.ts)}`, x.id ? link('What changed', () => openChange(x)) : null, '', { 'data-key': x.id || x.ts }))) : empty(S.configs ? 'No changes recorded.' : WAITING),
         h('div', { class: 'acts2' }, btn('Compare two versions', openCompare)));
     });
   },

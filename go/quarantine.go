@@ -194,18 +194,56 @@ func (a *App) sameMachine(l Lease, known map[string]Device, leases []Lease, pres
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	found := ""
-	for m, d := range known {
+	for m, d := range known { // of several, the one that was here first
 		if d.IP != l.IP {
 			continue
 		}
 		if _, waiting := a.more.Held[m]; waiting || present[m] {
 			return ""
 		}
-		if localMAC(m) && d.Name == l.Hostname {
+		if localMAC(m) && d.Name == l.Hostname && (found == "" || d.FirstSeen < known[found].FirstSeen || d.FirstSeen == known[found].FirstSeen && m < found) {
 			found = m
 		}
 	}
 	return found
+}
+
+// keepKnown stores a known machine that came back with another made-up MAC address as the
+// device it was, so it is not new, and still watched when you watch it.
+func (a *App) keepKnown(known map[string]Device, leases []Lease, present map[string]bool, now time.Time) {
+	moved := false
+	for _, l := range leases {
+		if _, ok := known[l.MAC]; ok {
+			continue
+		}
+		old := a.sameMachine(l, known, leases, present)
+		if old == "" {
+			continue
+		}
+		if err := a.st.AddDevice(l, known[old].FirstSeen, now.UnixMilli()); err != nil {
+			log.Printf("devices: %v", err)
+			continue
+		}
+		log.Printf("devices: %s is %s with another MAC address, %s", l.IP, old, l.MAC)
+		a.mu.Lock()
+		for m, d := range known { // the watch can be on any of those it had
+			if d.IP == l.IP && localMAC(m) && d.Name == l.Hostname && a.more.Watch[m] {
+				delete(a.more.Watch, m)
+				a.more.Watch[l.MAC], moved = true, true
+				if a.watch.alerted[m] { // "is offline" was sent: say that it is back
+					a.watch.alerted[l.MAC] = true
+				}
+				delete(a.watch.gone, m)
+				delete(a.watch.alerted, m)
+			}
+		}
+		a.mu.Unlock()
+	}
+	if moved {
+		if err := a.saveWatch(); err != nil {
+			log.Printf("devices: %v", err)
+		}
+	}
 }
 
 // heldAddrs gives, for each device that waits, the addresses it has now and those it had,

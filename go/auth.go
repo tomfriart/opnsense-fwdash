@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -66,6 +67,16 @@ type auth struct {
 
 	tryMu sync.Mutex // one check at a time: guesses cannot keep the processor busy
 	fails map[string]*failState
+	wrong map[string]*wrongCount // for the notification; it remembers longer than fails
+
+	proxy func(ip string) bool                   // a proxy of yours, that names the real sender
+	warn  func(from caller, n int, doing string) // n wrong passwords
+}
+
+// wrongCount counts the wrong passwords of one address, until a right one or a quiet hour.
+type wrongCount struct {
+	n    int
+	last time.Time
 }
 
 type failState struct {
@@ -76,7 +87,7 @@ type failState struct {
 
 func newAuth(dataDir, staticDir string, https bool, lockout time.Duration) *auth {
 	au := &auth{path: filepath.Join(dataDir, "auth.json"), page: filepath.Join(staticDir, "login.html"), https: https, lockout: lockout,
-		ended: make(chan struct{}), fails: map[string]*failState{}}
+		ended: make(chan struct{}), fails: map[string]*failState{}, wrong: map[string]*wrongCount{}}
 	au.reload()
 	return au
 }
@@ -232,12 +243,39 @@ func (au *auth) takeOver(pw string) error {
 
 // ---------- checking it ----------
 
-func clientOf(r *http.Request) string {
-	h := hostOnly(r.RemoteAddr)
-	if ip := net.ParseIP(h); ip != nil && ip.To4() == nil {
-		return ip.Mask(net.CIDRMask(64, 128)).String() // whoever has one IPv6 address has a whole network of them
+// caller is who sent a request.
+type caller struct {
+	addr string
+	via  string // the proxy that says so
+}
+
+func (c caller) String() string {
+	if c.via != "" {
+		return c.addr + " (through " + c.via + ")"
 	}
-	return h
+	return c.addr
+}
+
+// key is what its wrong passwords are counted by: whoever has one IPv6 address has a whole network of them.
+func (c caller) key() string {
+	k := c.addr
+	if ip := net.ParseIP(k); ip != nil && ip.To4() == nil {
+		k = ip.Mask(net.CIDRMask(64, 128)).String()
+	}
+	return strings.TrimSpace(k + " " + c.via)
+}
+
+// from looks behind your own proxy: it adds the address of the sender at the end of
+// X-Forwarded-For. What stands before it can be made up by the sender.
+func (au *auth) from(r *http.Request) caller {
+	h := hostOnly(r.RemoteAddr)
+	if l := r.Header.Values("X-Forwarded-For"); len(l) > 0 && au.proxy != nil && au.proxy(h) {
+		p := strings.Split(l[len(l)-1], ",")
+		if ip := net.ParseIP(strings.TrimSpace(p[len(p)-1])); ip != nil {
+			return caller{ip.String(), h}
+		}
+	}
+	return caller{addr: h}
 }
 
 type errWait time.Duration
@@ -250,35 +288,103 @@ func (e errWait) Error() string {
 	return fmt.Sprintf("Too many wrong passwords. Try again in %d minutes", m)
 }
 
-// verify checks the password and counts the wrong ones per address.
-func (au *auth) verify(client, pw string) error {
+// verify checks the password and counts the wrong ones per address. doing: what it is asked for.
+func (au *auth) verify(c caller, pw, doing string) error {
+	n, err := au.check(c, pw)
+	if n > 0 && n%maxFails == 0 && au.warn != nil {
+		au.warn(c, n, doing)
+	}
+	return err
+}
+
+func (au *auth) check(c caller, pw string) (wrong int, err error) {
 	au.tryMu.Lock()
 	defer au.tryMu.Unlock()
-	fs := au.fails[client]
-	if fs != nil && au.lockout > 0 {
-		if left := time.Until(fs.until); left > 0 {
-			return errWait(left)
+	// A proxy as a whole may try more often than one address, but not without end: the
+	// address it names could be made up, when it is not really a proxy.
+	limits := map[string]int{c.key(): maxFails}
+	if c.via != "" {
+		limits["all through "+c.via] = 4 * maxFails
+	}
+	for k := range limits {
+		if fs := au.fails[k]; fs != nil && au.lockout > 0 {
+			if left := time.Until(fs.until); left > 0 {
+				return 0, errWait(left)
+			}
 		}
 	}
 	f, _, _ := au.now()
 	if len(pw) <= 4*passMost && f.Hash != "" && checkPassword(f.Hash, pw) {
-		delete(au.fails, client)
-		return nil
+		delete(au.fails, c.key())
+		delete(au.wrong, c.key())
+		return 0, nil
 	}
 	if len(au.fails) > 10000 {
 		au.fails = map[string]*failState{}
 	}
-	if fs == nil || time.Since(fs.last) > max(au.lockout, time.Minute) {
-		fs = &failState{}
+	for k, most := range limits {
+		fs := au.fails[k]
+		if fs == nil || time.Since(fs.last) > max(au.lockout, time.Minute) {
+			fs = &failState{}
+			au.fails[k] = fs
+		}
+		fs.n++
+		fs.last = time.Now()
+		if au.lockout > 0 && fs.n >= most {
+			fs.n, fs.until = 0, time.Now().Add(au.lockout)
+			log.Printf("web: %s has to wait %s after %d wrong passwords", k, au.lockout, most)
+		}
 	}
-	au.fails[client] = fs
-	fs.n++
-	fs.last = time.Now()
-	if au.lockout > 0 && fs.n >= maxFails {
-		fs.n, fs.until = 0, time.Now().Add(au.lockout)
-		log.Printf("web: %s has to wait %s after %d wrong passwords", client, au.lockout, maxFails)
+	if len(au.wrong) > 10000 {
+		au.wrong = map[string]*wrongCount{}
 	}
-	return errWrongPass
+	w := au.wrong[c.key()]
+	if w == nil || time.Since(w.last) > time.Hour {
+		w = &wrongCount{}
+		au.wrong[c.key()] = w
+	}
+	w.n++
+	w.last = time.Now()
+	return w.n, errWrongPass
+}
+
+// named is an address with the name of its device.
+func (a *App) named(addr string) string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if n := a.nameOf(addr); n != "" {
+		return n + " (" + addr + ")"
+	}
+	return addr
+}
+
+// watchSignIns tells the sign-in which proxies to believe, and tells you about wrong passwords.
+func (a *App) watchSignIns(au *auth) {
+	au.proxy = func(ip string) bool {
+		p := net.ParseIP(ip)
+		a.mu.RLock()
+		own := a.fwIPs[ip] // the proxy on OPNsense itself (HAProxy, Caddy, nginx)
+		a.mu.RUnlock()
+		return own || p != nil && slices.ContainsFunc(a.proxies, func(n *net.IPNet) bool { return n.Contains(p) })
+	}
+	au.warn = func(c caller, n int, doing string) {
+		body := fmt.Sprintf("%d wrong passwords in a row from %s, the last one for %s.", n, a.named(c.addr), doing)
+		if au.lockout > 0 {
+			body += fmt.Sprintf(" After every %d it has to wait %s.", maxFails, waitText(au.lockout))
+		}
+		key := c.via // whoever makes up addresses does not get a message for each of them
+		if key == "" {
+			key = c.key()
+		}
+		a.notif.Fire("fwdash_login", "fwlogin:"+key, "Wrong passwords for fwdash", body, true)
+	}
+}
+
+func waitText(d time.Duration) string {
+	if m := int(d.Minutes() + 0.5); m > 1 {
+		return fmt.Sprintf("%d minutes", m)
+	}
+	return "a minute"
 }
 
 func passErr(w http.ResponseWriter, err error) {
@@ -440,14 +546,14 @@ func (au *auth) api(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, "bad request")
 		return
 	}
-	client := clientOf(r)
+	client := au.from(r)
 	switch what {
 	case "login":
 		if !set {
 			jsonErr(w, http.StatusConflict, "There is no password yet: reload this page")
 			return
 		}
-		if err := au.verify(client, q.Password); err != nil {
+		if err := au.verify(client, q.Password, "signing in"); err != nil {
 			passErr(w, err)
 			return
 		}
@@ -484,7 +590,7 @@ func (au *auth) api(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, 400, err.Error())
 			return
 		}
-		if err := au.verify(client, q.Password); err != nil {
+		if err := au.verify(client, q.Password, "changing the password"); err != nil {
 			passErr(w, err)
 			return
 		}

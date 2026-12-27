@@ -75,7 +75,7 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS alerts_real ON alerts(real_src, ts)`); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema + outboxSchema + actsSchema + reputationSchema); err != nil {
+	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema + outboxSchema + actsSchema + reputationSchema + changeLogSchema); err != nil {
 		return nil, err
 	}
 	// per device and minute, the part that went to the internet (older rows: NULL)
@@ -279,6 +279,12 @@ func (s *Store) UpsertDevices(leases []Lease, now int64) (fresh []Lease) {
 			now, l.IP, l.Hostname, l.Hostname, l.Vendor, l.Iface, l.MAC)
 	}
 	return fresh
+}
+
+// AddDevice stores a device that is known from before, first seen then.
+func (s *Store) AddDevice(l Lease, first, now int64) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO devices VALUES(?,?,?,?,?,?,?)`, l.MAC, first, now, l.IP, l.Hostname, l.Vendor, l.Iface)
+	return err
 }
 
 // Devices gives all known devices, or an error: half a list would make known ones look new.

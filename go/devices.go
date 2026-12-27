@@ -46,6 +46,7 @@ func (a *App) pollDevices(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	a.keepKnown(known, leases, present, time.Now())
 	fresh := a.st.UpsertDevices(leases, time.Now().UnixMilli())
 	devs, err := a.st.Devices()
 	if err != nil {
