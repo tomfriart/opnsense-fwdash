@@ -66,7 +66,7 @@ func (a *App) noteNewCountries(t Talker, peers []Peer) {
 	}
 	for _, p := range peers {
 		a.notif.Fire("new_country", "ncc:"+t.IP+":"+p.CC, "New country for "+name+": "+countryName(p.CC),
-			a.describeNewPeer(t, name, p), false)
+			a.describeNewPeer(t, name, p, 2*time.Second), false)
 	}
 }
 

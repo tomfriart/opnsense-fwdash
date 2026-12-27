@@ -53,16 +53,18 @@ type countryMinute struct {
 }
 
 type App struct {
-	dataDir   string
-	threats1h map[string]int // last-hour counts per severity, from the database (threats.go)
-	snapFails int            // config copies that failed in a row (pollConfig)
-	linkMu    sync.Mutex
-	links     map[string]*linkState
-	opn       *OPN
-	geo       *Geo
-	st        *Store
-	hub       *Hub
-	notif     *Notifier
+	dataDir    string         // DATA_DIR, for the daily database copy
+	backupKeep int            // BACKUP_KEEP: daily copies kept, 0 = none
+	threats1h  map[string]int // last-hour counts per severity, from the database (threats.go)
+	snapFails  int            // config copies that failed in a row (pollConfig)
+	linkMu     sync.Mutex
+	links      map[string]*linkState
+	wanLinks   map[string]*wanLink // internet links that have worked (wanwatch.go); only the health poll uses it
+	opn        *OPN
+	geo        *Geo
+	st         *Store
+	hub        *Hub
+	notif      *Notifier
 
 	mu          sync.RWMutex
 	ifnames     map[string]string   // device -> description (vlan0.20 -> WAN)
@@ -89,6 +91,7 @@ type App struct {
 	clientSer   []ClientSample
 	clientMin   map[string][2]int64
 	clientNet   map[string][2]int64 // the internet part of clientMin: monthly data use
+	counts      []CountPoint        // blocked and allowed per minute, last 15 minutes (counts.go)
 	countries   []countryMinute     // last countryMins minutes, newest last
 	countryBps  map[string]int64
 	blocked     Blocked
@@ -102,6 +105,8 @@ type App struct {
 	custom      map[string]string // ip -> name set by the user
 	present     map[string]bool   // MACs in the ARP table now
 	streams     map[string]bool
+	apiWhy      string // why the OPNsense API does not answer now, "" = it does
+	apiSince    int64  // ms, since when it does not
 	minuteTS    int64
 	hosts       *hostCache
 	domains     *domainMap
@@ -116,6 +121,15 @@ type App struct {
 	zen         Zenarmor
 	watch       watchState
 	schedDirty  bool // the pause alias must be rewritten for schedules
+	quar        Quarantine
+	heldDirty   bool           // the pause alias must be rewritten for the devices that wait (quarantine.go)
+	heldErr     string         // why that did not work, "" = it did
+	heldKill    map[string]int // addresses whose open connections must still be closed -> times tried
+	rep         repState
+	devMu       sync.Mutex
+	devAt       time.Time            // the last look at the devices; guarded by devMu
+	devRun      sync.Mutex           // one look at a time
+	there       map[string]aliasSeen // aliases that were looked up for a button (acts.go)
 	more        More
 	ifSnaps     []ifSnap
 	rules       []RuleUse
@@ -149,6 +163,7 @@ func NewApp(opn *OPN, geo *Geo, st *Store, hub *Hub) *App {
 		startMin: time.Now().Truncate(time.Minute).UnixMilli(),
 		hosts:    newHostCache(), domains: newDomainMap(), muted: map[int]string{}, gwMin: map[string]*gwAcc{}, peerMin: map[string]*peerAcc{},
 		clientCC: map[string]map[string]bool{}, clientSince: map[string]int64{},
+		rep:       repState{left: -1, limit: -1},
 		selfAudit: SelfAudit{Vulns: []SelfVuln{}}, selfHTTP: &http.Client{Timeout: time.Minute}, selfAPI: osvAPI,
 	}
 	a.countries = []countryMinute{{ts: a.minuteTS, bytes: map[string]int64{}, blocks: map[string]int64{}}}
@@ -168,7 +183,11 @@ func (a *App) Start(ctx context.Context) {
 	// refill the live view from history so a restart does not start empty
 	a.fw = a.st.RecentFw(fwRing)
 	a.alerts = a.queryAlerts(ctx, `ORDER BY ts DESC LIMIT ?`, alertRing)
+	a.refillCounts(ctx, time.Now())
+	go a.notif.Run(ctx)
 	a.loadInterfaces(ctx)
+	a.loadMore()    // before anything is polled: a new device must not slip in ahead of the setting
+	a.knownDNS(nil) // and before the first scan of the state table
 	go a.every(ctx, "interfaces", 10*time.Minute, a.loadInterfaces)
 	go a.opn.StreamForever(ctx, "firewall log", "/api/diagnostics/firewall/stream_log", 5*time.Minute, a.onFw, a.streamState("firewall"))
 	go a.opn.StreamForever(ctx, "traffic", "/api/diagnostics/traffic/stream/2", time.Minute, a.onTraffic, a.streamState("traffic"))
@@ -179,6 +198,7 @@ func (a *App) Start(ctx context.Context) {
 	go a.every(ctx, "health", 10*time.Second, a.pollHealth)
 	go a.every(ctx, "wireguard", 30*time.Second, a.pollWG)
 	go a.every(ctx, "devices", time.Minute, a.pollDevices)
+	go a.every(ctx, "new devices", heldPeriod, a.pollHeld)
 	go a.every(ctx, "blocked", 5*time.Minute, a.pollBlocked)
 	go a.every(ctx, "zenarmor", time.Minute, a.pollZenarmor)
 	go a.ticker(ctx)
@@ -194,8 +214,15 @@ func (a *App) every(ctx context.Context, name string, d time.Duration, fn func(c
 // everyLink is every for a poller whose result says whether the connection
 // named link works (see links.go).
 func (a *App) everyLink(ctx context.Context, name, link string, d time.Duration, fn func(context.Context) error) {
+	fails, worked := 0, false
 	for {
 		err := fn(ctx)
+		wait := d
+		if err == nil {
+			worked = true
+		} else if fails++; !worked {
+			wait = retryWait(fails, d)
+		}
 		if err != nil && ctx.Err() == nil {
 			log.Printf("%s: %v", name, err)
 		}
@@ -205,9 +232,23 @@ func (a *App) everyLink(ctx context.Context, name, link string, d time.Duration,
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(d):
+		case <-time.After(wait):
 		}
 	}
+}
+
+// firstRetry is how soon a poller that never worked yet asks again.
+var firstRetry = 15 * time.Second
+
+// retryWait: OPNsense may still be starting when fwdash is up, after a power
+// cut for example. So a poller that never worked yet asks again soon, and then
+// waits twice as long each time, up to its own interval d.
+func retryWait(fails int, d time.Duration) time.Duration {
+	w := firstRetry
+	for ; fails > 1 && w < d; fails-- {
+		w *= 2
+	}
+	return min(w, d)
 }
 
 func (a *App) streamState(name string) func(bool) {
@@ -237,12 +278,10 @@ func (a *App) startExtras(ctx context.Context) {
 }
 
 func (a *App) startMore(ctx context.Context) {
-	a.loadMore()
 	if a.sink != nil {
 		a.sinkMarkAll() // compare every configured device with OPNsense once after a start (needs loadMore first)
 		go a.every(ctx, "sinkhole", time.Minute, a.sinkRetry)
 	}
-	a.knownDNS(nil) // before the first scan of the state table
 	go a.every(ctx, "exposure", 5*time.Minute, a.pollExposure)
 	go a.every(ctx, "logins", time.Minute, a.pollLogins)
 	go a.every(ctx, "certificates", time.Hour, a.pollCerts)
@@ -251,5 +290,12 @@ func (a *App) startMore(ctx context.Context) {
 	go a.every(ctx, "pause expiry", 30*time.Second, a.expirePauses)
 	go a.every(ctx, "pause schedules", 30*time.Second, a.applySchedules)
 	go a.every(ctx, "data limits", 10*time.Minute, a.checkLimits)
-	go a.every(ctx, "backup", time.Hour, a.backupDaily)
+	go func() { // the first copy waits until the start is over: it reads the whole database
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Minute):
+		}
+		a.every(ctx, "backup", time.Hour, a.backupDaily)
+	}()
 }

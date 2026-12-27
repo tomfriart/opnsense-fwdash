@@ -9,7 +9,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -29,6 +31,16 @@ const linkStream = "the OPNsense firewall log"
 
 func (a *App) linkResult(name string, err error) {
 	now := time.Now().UnixMilli()
+	if name == linkPollers["health"] {
+		a.mu.Lock()
+		a.apiWhy = apiProblem(err, a.opn.base) // the page shows it at the top
+		if err == nil {
+			a.apiSince = 0
+		} else if a.apiSince == 0 {
+			a.apiSince = now
+		}
+		a.mu.Unlock()
+	}
 	a.linkMu.Lock()
 	if a.links == nil {
 		a.links = map[string]*linkState{}
@@ -43,6 +55,9 @@ func (a *App) linkResult(name string, err error) {
 			l.failSince = now
 		}
 		l.lastErr = err.Error()
+		if name == linkPollers["health"] {
+			l.lastErr = upperFirst(apiProblem(err, a.opn.base)) + "."
+		}
 		if len(l.lastErr) > 160 {
 			l.lastErr = l.lastErr[:160] + "…"
 		}
@@ -84,12 +99,19 @@ func (a *App) checkLinks(now time.Time) {
 		}
 		l.notified = true
 		out = append(out, fire{"link:" + name + ":" + strconv.FormatInt(l.failSince, 10), "fwdash lost its connection to " + name,
-			"Since " + time.UnixMilli(l.failSince).Format("15:04") + ". " + l.lastErr})
+			"Since " + sinceFmt(time.UnixMilli(l.failSince), now) + ". " + l.lastErr})
 	}
 	a.linkMu.Unlock()
 	for _, f := range out {
 		a.notif.Fire("conn_lost", f.key, f.title, f.body, true)
 	}
+}
+
+func sinceFmt(t, now time.Time) string {
+	if t.YearDay() != now.YearDay() || t.Year() != now.Year() {
+		return t.Format("2 Jan 15:04")
+	}
+	return t.Format("15:04")
 }
 
 func humanDur(d time.Duration) string {
@@ -163,4 +185,35 @@ func (a *App) onFirewall(name string) bool {
 		}
 	}
 	return false
+}
+
+// apiProblem turns a failed request into a sentence for the page.
+func apiProblem(err error, base string) string {
+	if err == nil {
+		return ""
+	}
+	hp := strings.TrimPrefix(strings.TrimPrefix(base, "https://"), "http://")
+	s := err.Error()
+	has := func(parts ...string) bool {
+		return slices.ContainsFunc(parts, func(p string) bool { return strings.Contains(s, p) })
+	}
+	switch {
+	case has("connection refused", "actively refused"):
+		return hp + " refuses connections: the port of the OPNsense web page may have changed"
+	case has("pinned"):
+		return "the certificate of OPNsense changed: check it, then update OPNSENSE_TLS_FINGERPRINT"
+	case has("x509", "certificate"):
+		return "the certificate of OPNsense is not trusted: set OPNSENSE_TLS_FINGERPRINT"
+	case has("no route", "unreachable"):
+		return "no route from the Docker host to " + hp
+	case has("HTTP 401"):
+		return "OPNsense does not accept the API key (HTTP 401): it was removed, or the secret is wrong"
+	case has("HTTP 403"):
+		return "OPNsense refuses (HTTP 403): the user of the API key lacks a privilege"
+	case has("timeout", "deadline exceeded", "Timeout"):
+		return "no answer from " + hp + ": OPNsense is offline, or a rule drops the connection"
+	case has("EOF", "reset by peer"):
+		return hp + " closed the connection without answering: another service may use this port"
+	}
+	return clip(s, 160)
 }

@@ -2,29 +2,17 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-func notes(t *testing.T, st *Store, kind string) []string {
-	rows, err := st.db.Query(`SELECT body FROM notifications WHERE kind=? ORDER BY ts`, kind)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var b string
-		rows.Scan(&b)
-		out = append(out, b)
-	}
-	return out
-}
 
 func TestDNSBypassAndNewBehaviour(t *testing.T) {
 	states := `{"rows":[
@@ -97,16 +85,16 @@ func TestDNSBypassAndNewBehaviour(t *testing.T) {
 func TestLoginHabits(t *testing.T) {
 	k := loginHabits{}
 	day := time.Date(2026, 12, 7, 14, 0, 0, 0, time.Local).UnixMilli()
-	k.add(Login{TS: day, User: "tom", Service: "WebGui", From: "192.168.1.1", OK: true})
-	if why := k.unusual(Login{TS: day, User: "tom", Service: "WebGui", From: "192.168.1.1"}); why != "" {
+	k.add(Login{TS: day, User: "sam", Service: "WebGui", From: "192.168.1.1", OK: true})
+	if why := k.unusual(Login{TS: day, User: "sam", Service: "WebGui", From: "192.168.1.1"}); why != "" {
 		t.Fatalf("usual login flagged: %s", why)
 	}
 	night := time.Date(2026, 12, 7, 3, 12, 0, 0, time.Local).UnixMilli()
 	for l, want := range map[Login]string{
 		{TS: day, User: "eve", Service: "WebGui", From: "192.168.1.1"}:   "first login by this user",
-		{TS: day, User: "tom", Service: "sshd", From: "192.168.1.1"}:     "first login by tom to sshd",
-		{TS: day, User: "tom", Service: "WebGui", From: "10.0.0.9"}:      "first login by tom from 10.0.0.9",
-		{TS: night, User: "tom", Service: "WebGui", From: "192.168.1.1"}: "at night (03:12)",
+		{TS: day, User: "sam", Service: "sshd", From: "192.168.1.1"}:     "first login by sam to sshd",
+		{TS: day, User: "sam", Service: "WebGui", From: "10.0.0.9"}:      "first login by sam from 10.0.0.9",
+		{TS: night, User: "sam", Service: "WebGui", From: "192.168.1.1"}: "at night (03:12)",
 	} {
 		if why := k.unusual(l); !strings.Contains(why, want) {
 			t.Errorf("%+v: got %q, want %q", l, why, want)
@@ -181,4 +169,170 @@ func TestThreatText(t *testing.T) {
 		t.Errorf("title %q", title)
 	}
 	t.Logf("%s\n%s", title, body)
+}
+
+func TestTeamsDelivery(t *testing.T) {
+	var got map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("content type %q", r.Header.Get("Content-Type"))
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(http.StatusAccepted) // what a Workflows webhook answers
+	}))
+	defer srv.Close()
+	n := &Notifier{}
+	if s := n.deliver(NotifySettings{TeamsURL: srv.URL}, "WAN problem", "wan1 is down\n\nsince 10:00", true); s != "Teams" {
+		t.Fatalf("sent = %q", s)
+	}
+	att := got["attachments"].([]any)[0].(map[string]any)
+	card := att["content"].(map[string]any)
+	body := card["body"].([]any)
+	if got["type"] != "message" || att["contentType"] != "application/vnd.microsoft.card.adaptive" || card["type"] != "AdaptiveCard" || len(body) != 3 {
+		t.Fatalf("payload: %v", got)
+	}
+	head, last := body[0].(map[string]any), body[2].(map[string]any)
+	if head["text"] != "WAN problem" || head["color"] != "Attention" || last["text"] != "since 10:00" || last["spacing"] != "Medium" {
+		t.Fatalf("card body: %v", body)
+	}
+
+	// a refused webhook or no webhook at all is "not sent"
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotFound) }))
+	defer bad.Close()
+	if s := n.deliver(NotifySettings{TeamsURL: bad.URL}, "t", "b", false); s != "not sent" {
+		t.Fatalf("refused webhook: %q", s)
+	}
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "Webhook message delivery failed with error: Microsoft Teams endpoint returned HTTP error 413")
+	}))
+	defer old.Close()
+	if s := n.deliver(NotifySettings{TeamsURL: old.URL}, "t", "b", false); s != "not sent" {
+		t.Fatalf("connector error in a 200 answer: %q", s)
+	}
+	if s := n.deliver(NotifySettings{}, "t", "b", false); s != "not sent" {
+		t.Fatalf("no webhook: %q", s)
+	}
+
+	st, err := OpenStore(filepath.Join(t.TempDir(), "t.db"), 7*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	nn := NewNotifier(st, NewHub())
+	if err := nn.Save(NotifySettings{TeamsURL: "http://example.test/hook", QuietOff: true}); err == nil {
+		t.Fatal("plain http webhook accepted")
+	}
+	if err := nn.Save(NotifySettings{TeamsURL: " https://example.test/hook ", QuietOff: true}); err != nil || nn.Settings().TeamsURL != "https://example.test/hook" {
+		t.Fatalf("https webhook: %v %q", err, nn.Settings().TeamsURL)
+	}
+}
+
+func TestRollupAndLongHistory(t *testing.T) {
+	a := testApp(t)
+	db := a.st.db
+	now := time.Now()
+	h := now.Add(-3 * time.Hour).UnixMilli()
+	ins := func(ts int64, action, src, dst string, dport int, cc string) {
+		if _, err := db.Exec(`INSERT INTO fw VALUES(?,?,?,?,?,?,?,?,?,?,?)`, ts, action, "WAN", "in", "TCP", src, 1000, dst, dport, "geo-block", cc); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 5; i++ {
+		ins(h+int64(i), "block", "198.51.100.7", "192.168.1.1", 22, "NL")
+	}
+	ins(h, "block", "203.0.113.9", "192.168.1.1", 3389, "US")
+	ins(h, "pass", "192.168.1.5", "203.0.113.20", 443, "US")
+	db.Exec(`INSERT INTO traffic VALUES(?,?,?,?)`, h, "WAN", 1000, 500)
+	db.Exec(`INSERT INTO traffic VALUES(?,?,?,?)`, h+2000, "WAN", 3000, 700)
+	db.Exec(`INSERT INTO alerts(ts,k,sid,sig,sev) VALUES(?,?,?,?,?)`, h, "x", 1, "sig", "High")
+
+	a.st.rollup(now)
+	a.st.rollup(now.Add(time.Minute)) // again: totals must not double
+	var blocks, in int64
+	db.QueryRow(`SELECT SUM(n) FROM fw_h WHERE action='block'`).Scan(&blocks)
+	db.QueryRow(`SELECT SUM(bin) FROM traffic_h`).Scan(&in)
+	if blocks != 6 || in != 4000 {
+		t.Fatalf("hourly: blocks %d, bytes in %d", blocks, in)
+	}
+	var top string
+	var n int64
+	db.QueryRow(`SELECT remote, n FROM fw_src_d ORDER BY n DESC LIMIT 1`).Scan(&top, &n)
+	if top != "198.51.100.7" || n != 5 {
+		t.Fatalf("daily sources: %s %d", top, n)
+	}
+
+	rec := httptest.NewRecorder()
+	a.handleHistory(rec, httptest.NewRequest("GET", "/api/history?range=30d", nil))
+	var out struct {
+		Kpi        map[string]int64 `json:"kpi"`
+		TopSources []TopItem        `json:"topSources"`
+		TopPorts   []TopItem        `json:"topPorts"`
+		Geo        []CountryStat    `json:"geo"`
+		LongFrom   int64            `json:"longFrom"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Kpi["blocks"] != 6 || out.Kpi["passes"] != 1 || out.Kpi["high"] != 1 || out.LongFrom == 0 {
+		t.Fatalf("kpi %v longFrom %d", out.Kpi, out.LongFrom)
+	}
+	if len(out.TopSources) == 0 || out.TopSources[0].Label != "198.51.100.7" || out.TopSources[0].N != 5 {
+		t.Fatalf("top sources %+v", out.TopSources)
+	}
+	if len(out.TopPorts) == 0 || out.TopPorts[0].Label != "22" {
+		t.Fatalf("top ports %+v", out.TopPorts)
+	}
+	found := false
+	for _, g := range out.Geo {
+		found = found || (g.CC == "NL" && g.Blocks == 5)
+	}
+	if !found {
+		t.Fatalf("countries %+v", out.Geo)
+	}
+}
+
+func TestDescribeThreat(t *testing.T) {
+	a := testApp(t)
+	a.custom["192.168.1.30"] = "nas1"
+	a.more.Exposure = []Exposed{{Kind: "forward", Enabled: true, Desc: "Web server", Iface: "WAN", Proto: "TCP", Port: "443", Target: "192.168.1.30", TPort: "8443"}}
+	now := time.Now().UnixMilli()
+	al := Alert{TS: now, SID: 2056027, Sig: "ET WEB probe (CVE-2024-44000)", Sev: "High", Class: "web-application-attack", Proto: "TCP",
+		Src: "203.0.113.9", Sport: 40000, Dst: "192.168.1.30", Dport: 8443, CC: "NL", Action: "allowed", Iface: "WAN"}
+	for i := 0; i < 2; i++ {
+		al.Key = "k" + string(rune('a'+i))
+		a.st.AddAlert(al)
+	}
+	title, body := a.describeThreat(al)
+	if title != "Threat → nas1 TCP 8443 (HTTPS alt) · not blocked" {
+		t.Errorf("title: %q", title)
+	}
+	for _, want := range []string{
+		"ET WEB probe (CVE-2024-44000)",
+		"From 203.0.113.9",
+		"To nas1 (192.168.1.30) · TCP 8443 (HTTPS alt)",
+		"Port forward Web server · WAN TCP 443 → 192.168.1.30:8443",
+		"2 alerts from this source in the last hour",
+		"https://www.cve.org/CVERecord?id=CVE-2024-44000",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("body lacks %q:\n%s", want, body)
+		}
+	}
+	al.Action = "blocked"
+	if title, _ := a.describeThreat(al); !strings.HasSuffix(title, "· blocked") {
+		t.Errorf("blocked title: %q", title)
+	}
+}
+
+func TestThreatHelpers(t *testing.T) {
+	for act, want := range map[string]bool{"blocked": true, "drop": true, "dropped": true, "Blocked": true, "allowed": false, "": false} {
+		if threatBlocked(act) != want {
+			t.Errorf("threatBlocked(%q) != %v", act, want)
+		}
+	}
+	for spec, want := range map[string]bool{"": true, "8443": true, "8000-9000": true, "8000:9000": true, "80": false, "9000-9100": false, "x": false} {
+		if portIn(spec, 8443) != want {
+			t.Errorf("portIn(%q, 8443) != %v", spec, want)
+		}
+	}
 }

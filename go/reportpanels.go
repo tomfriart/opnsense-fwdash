@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,18 +19,18 @@ func init() {
 		{"overview", "Overview", true, buildOverview},
 		{"map", "Traffic by country", true, buildMap},
 		{"fwlog", "Firewall log", true, buildFwLog},
-		{"tops", "Top blocked", true, buildTops},
-		{"traffic", "Traffic per client", true, buildTraffic},
-		{"threats", "Threats · Suricata", true, buildThreats},
-		{"rules", "Firewall rules · usage", true, buildRules},
+		{"tops", "Most blocked", true, buildTops},
+		{"traffic", "Traffic per device", true, buildTraffic},
+		{"threats", "Threats", true, buildThreats},
+		{"rules", "Rule usage", true, buildRules},
 		{"crowdsec", "CrowdSec", false, buildCrowdSec},
 		{"zenarmor", "Zenarmor", false, buildZenarmor},
 		{"devices", "Devices", true, buildDevices},
-		{"wireguard", "WireGuard VPN", false, buildWireGuard},
-		{"exposure", "Exposed to the internet", false, buildExposure},
+		{"wireguard", "WireGuard", false, buildWireGuard},
+		{"exposure", "Open to the internet", false, buildExposure},
 		{"security", "Logins and certificates", false, buildSecurity},
-		{"datause", "Data use", true, buildDataUse},
-		{"services", "OPNsense services", false, buildServices},
+		{"datause", "Data used", true, buildDataUse},
+		{"services", "Services", false, buildServices},
 		{"quality", "Connection quality", true, buildQuality},
 		{"opnsense", "OPNsense status", false, buildOPNsense},
 		{"flows", "Who talks to whom", true, buildFlows},
@@ -131,15 +132,10 @@ func (a *App) liveClients(label func(string) string) (down, up *Chart) {
 	return build("download", dm, wIn), build("upload", um, wOut)
 }
 
-func abs64(x int64) int64 {
-	if x < 0 {
-		return -x
-	}
-	return x
-}
-
 func (a *App) bucketsFor(q *Query, long bool) bucketer {
-	return newBucketer(q.From, q.To, pickBucket(q.To.Sub(q.From), long))
+	b := newBucketer(q.From, q.To, pickBucket(q.To.Sub(q.From), long))
+	b.end = a.measuredUntil(q)
+	return b
 }
 
 // bucketSQL is the SQL for a row's point number; the numbers are ours, not
@@ -203,13 +199,18 @@ func peak(v []float64) float64 {
 	return m
 }
 
-// toBps turns bytes per point into bits per second.
-func toBps(v []float64, step int64) []float64 {
+// toBps turns bytes per point into bits per second. A point that is still
+// running counts the time measured so far.
+func toBps(v []float64, b bucketer) []float64 {
 	out := make([]float64, len(v))
 	for i, x := range v {
-		out[i] = x * 8 / (float64(step) / 1000)
+		out[i] = x * 8 / b.seconds(i)
 	}
 	return out
+}
+
+func (b bucketer) seconds(i int) float64 {
+	return float64(min(b.step, max(60000, b.end-b.start-int64(i)*b.step))) / 1000
 }
 
 // topKeys gives the n keys with the largest totals.
@@ -302,6 +303,7 @@ type pagedSpec struct {
 	cols    []string // SELECT expressions
 	sortBy  []string // per table column: the SQL to sort by ("" = no sort)
 	defSort string   // ORDER BY when the user did not pick one
+	total   *int64   // the row count when already known (counting can take long)
 	scan    func(rows *sql.Rows) ([]Cell, error)
 }
 
@@ -323,7 +325,9 @@ func (a *App) pagedTable(ctx context.Context, q *Query, t *Table, p pagedSpec) e
 		}
 	}
 	db := a.st.db
-	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) `+p.from, p.args...).Scan(&t.Total); err != nil {
+	if p.total != nil {
+		t.Total = int(*p.total)
+	} else if err := db.QueryRowContext(ctx, `SELECT COUNT(*) `+p.from, p.args...).Scan(&t.Total); err != nil {
 		return err
 	}
 	base := `SELECT ` + strings.Join(p.cols, ", ") + ` ` + p.from + ` ORDER BY ` + order
@@ -349,6 +353,9 @@ func (a *App) pagedTable(ctx context.Context, q *Query, t *Table, p pagedSpec) e
 	}
 	off, lim := q.pageOf(t.ID)
 	t.Offset = off
+	if t.Total == 0 {
+		return nil // nothing matches: no need to read it all once more
+	}
 	rows, err := db.QueryContext(ctx, base+` LIMIT ? OFFSET ?`, append(append([]any{}, p.args...), lim, off)...)
 	if err != nil {
 		return err
@@ -365,7 +372,7 @@ func (a *App) pagedTable(ctx context.Context, q *Query, t *Table, p pagedSpec) e
 }
 
 func (a *App) rawGone(q *Query, r *Report) {
-	if a.useRollups(q) {
+	if a.rawOld(q) {
 		r.Notes = append(r.Notes, fmt.Sprintf("Single events are kept for %d days. Charts and totals for older times come from hourly totals; lists only show the last %d days.", int(a.st.retention.Hours()/24), int(a.st.retention.Hours()/24)))
 	}
 }
@@ -428,25 +435,24 @@ func buildOverview(ctx context.Context, a *App, q *Query, r *Report) error {
 		{Label: "WAN", Value: status},
 	}
 	if wan != nil {
-		r.Stats = append(r.Stats, Stat{Label: "Gateway", Value: fmt.Sprintf("%.1f ms", wan.Delay), Sub: fmt.Sprintf("%.1f%% loss · %s", wan.Loss, wan.Name)})
+		r.Stats = append(r.Stats, Stat{Label: "Delay", Value: fmt.Sprintf("%.1f ms", wan.Delay), Sub: fmt.Sprintf("%.1f%% loss · %s", wan.Loss, wan.Name)})
 	}
 	r.Stats = append(r.Stats,
 		Stat{Label: "CPU", Value: fmt.Sprintf("%d%%", h.CPU), Sub: "now"},
 		Stat{Label: "Memory", Value: fmt.Sprintf("%.0f%%", h.MemPct), Sub: "now"},
 		Stat{Label: "States", Value: fmtNum(h.States), Sub: "connections tracked now"},
-		Stat{Label: "Load", Value: orDash(h.Load)},
 		Stat{Label: "Firewall uptime", Value: orDash(h.Uptime)},
 		Stat{Label: "OPNsense", Value: orDash(strings.TrimPrefix(h.Version, "OPNsense "))},
-		Stat{Label: "Blocks", Value: fmtNum(int64(blocks)), Sub: r.RangeText, Color: "#e11d48"},
-		Stat{Label: "Passes", Value: fmtNum(int64(passes)), Sub: "logged rules only"},
+		Stat{Label: "Blocked", Value: fmtNum(int64(blocks)), Sub: r.RangeText, Color: "#e11d48"},
+		Stat{Label: "Allowed", Value: fmtNum(int64(passes)), Sub: "of rules that log"},
 		Stat{Label: "Threats", Value: fmtNum(int64(high + med)), Sub: fmtNum(int64(high)) + " high severity", Color: "#d97706"},
-		Stat{Label: "Internet download", Value: fmtBytes(int64(sum(wIn))), Sub: "peak " + fmtBps(int64(peak(toBps(wIn, b.step))))},
-		Stat{Label: "Internet upload", Value: fmtBytes(int64(sum(wOut))), Sub: "peak " + fmtBps(int64(peak(toBps(wOut, b.step))))},
+		Stat{Label: "Internet download", Value: fmtBytes(int64(sum(wIn))), Sub: "peak " + fmtBps(int64(peak(toBps(wIn, b))))},
+		Stat{Label: "Internet upload", Value: fmtBytes(int64(sum(wOut))), Sub: "peak " + fmtBps(int64(peak(toBps(wOut, b))))},
 		Stat{Label: "Blocked countries", Value: blockedCountText(bl), Sub: blockedModeText(bl)},
 	)
 	t := b.times()
 	speed := &Chart{ID: "internet", Kind: "area", Unit: "bps", T: t, Step: b.step, Zoom: true,
-		Series: []Series{{Name: "Download", Color: "#38bdf8", V: toBps(wIn, b.step)}, {Name: "Upload", Color: "#fb923c", V: toBps(wOut, b.step), Line: true}}}
+		Series: []Series{{Name: "Download", Color: "#38bdf8", V: toBps(wIn, b)}, {Name: "Upload", Color: "#fb923c", V: toBps(wOut, b), Line: true}}}
 	if q.live() {
 		if c := a.liveWAN(); c != nil {
 			speed = c
@@ -458,10 +464,10 @@ func buildOverview(ctx context.Context, a *App, q *Query, r *Report) error {
 	}
 	r.add(&Section{Title: "Internet speed", Chart: speed})
 	r.add(&Section{Title: "Firewall events", Half: true, Chart: &Chart{ID: "events", Kind: "bar", Unit: "n", T: t, Step: b.step, Zoom: true,
-		Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: get(ev, "block", 0)}, {Name: "Passed", Color: "#2dd4bf", V: get(ev, "pass", 0)}}}})
+		Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: get(ev, "block", 0)}, {Name: "Allowed", Color: "#2dd4bf", V: get(ev, "pass", 0)}}}})
 	r.add(&Section{Title: "Threats", Note: "High and medium severity.", Half: true, Chart: &Chart{ID: "threats", Kind: "bar", Unit: "n", T: t, Step: b.step, Zoom: true,
 		Series: []Series{{Name: "High", Color: "#f43f5e", V: get(al, "High", 0)}, {Name: "Medium", Color: "#fbbf24", V: get(al, "Med", 0)}}}})
-	gt := &Table{ID: "gateways", Cols: []Col{{Name: "Gateway"}, {Name: "Status"}, {Name: "Delay", Num: true}, {Name: "Loss", Num: true}}, Empty: "No gateways reported."}
+	gt := &Table{ID: "gateways", Cols: []Col{{Name: "Gateway"}, {Name: "Status"}, {Name: "Delay", Num: true}, {Name: "Loss", Num: true}}, Empty: "OPNsense reports no gateways."}
 	for _, g := range gws {
 		st := tagC(orDash(g.Status), map[bool]string{true: "grn", false: "red"}[g.Online])
 		d, l := Cell{V: g.Delay, T: "—"}, Cell{V: g.Loss, T: "—"}
@@ -476,7 +482,7 @@ func buildOverview(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.add(&Section{Title: "Gateways now", Half: true, Table: gt})
 	it := &Table{ID: "interfaces", Cols: []Col{{Name: "Interface"}, {Name: "In", Num: true}, {Name: "Out", Num: true}, {Name: "Peak in", Num: true}, {Name: "Peak out", Num: true}}, Empty: "No traffic recorded."}
 	for name, v := range tr {
-		it.Rows = append(it.Rows, []Cell{txtC(name), bytesC(int64(sum(v[0]))), bytesC(int64(sum(v[1]))), bpsC(int64(peak(toBps(v[0], b.step)))), bpsC(int64(peak(toBps(v[1], b.step))))})
+		it.Rows = append(it.Rows, []Cell{txtC(name), bytesC(int64(sum(v[0]))), bytesC(int64(sum(v[1]))), bpsC(int64(peak(toBps(v[0], b)))), bpsC(int64(peak(toBps(v[1], b))))})
 	}
 	sort.Slice(it.Rows, func(i, j int) bool { return it.Rows[i][1].V.(int64) > it.Rows[j][1].V.(int64) })
 	r.add(&Section{Title: "Interfaces", Note: "As seen by the firewall: on WAN, in is download.", Half: true, Table: it})
@@ -503,11 +509,11 @@ func blockedCountText(b Blocked) string {
 func blockedModeText(b Blocked) string {
 	switch b.Mode {
 	case "allow":
-		return "allow-list: " + strings.Join(b.Countries, ", ")
+		return "allowed: " + strings.Join(b.Countries, ", ")
 	case "deny":
-		return "block-list · " + fmtNum(b.Hits) + " packets blocked"
+		return fmtNum(b.Hits) + " packets blocked"
 	}
-	return "no GeoIP block rule found"
+	return "no GeoIP rule blocks countries"
 }
 
 // blockedCodes lists the countries a GeoIP rule blocks.
@@ -544,7 +550,7 @@ func buildMap(ctx context.Context, a *App, q *Query, r *Report) error {
 		tsev = "all"
 	}
 	levels := map[string][]string{"all": {"Low", "Med", "High"}, "med": {"Med", "High"}, "high": {"High"}}[tsev]
-	r.Filters = []Filter{{Key: "metric", Label: "Colour by", Type: "select", Value: metric, Options: [][2]string{{"bytes", "Data"}, {"blocks", "Blocks"}}},
+	r.Filters = []Filter{{Key: "metric", Label: "Colour by", Type: "select", Value: metric, Options: [][2]string{{"bytes", "Data"}, {"blocks", "Blocked"}}},
 		{Key: "dots", Label: "Blocked (red dots)", Type: "check", Value: onOff(show["b"])},
 		{Key: "threats", Label: "Threats", Type: "check", Value: onOff(show["t"])},
 		{Key: "tsev", Label: "Threat level", Type: "select", Value: tsev, Options: [][2]string{{"all", "All"}, {"med", "Medium and high"}, {"high", "High only"}}}}
@@ -595,8 +601,8 @@ func buildMap(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.Stats = []Stat{
 		{Label: "Countries with traffic", Value: fmtNum(int64(reached))},
 		{Label: "Data", Value: fmtBytes(int64(totB)), Sub: "to and from known countries"},
-		{Label: "Blocks", Value: fmtNum(int64(totN)), Sub: "from other countries", Color: "#e11d48"},
-		{Label: "Blocked by GeoIP", Value: blockedCountText(bl), Sub: blockedModeText(bl)},
+		{Label: "Blocked", Value: fmtNum(int64(totN)), Sub: "from other countries", Color: "#e11d48"},
+		{Label: "Blocked countries", Value: blockedCountText(bl), Sub: blockedModeText(bl)},
 	}
 	vals, label := bytes, "data"
 	if metric == "blocks" {
@@ -663,11 +669,11 @@ func buildMap(ctx context.Context, a *App, q *Query, r *Report) error {
 	}
 	flat := map[string][]float64{}
 	for k, v := range ser {
-		flat[k] = toBps(v[0], b.step)
+		flat[k] = toBps(v[0], b)
 	}
 	r.add(&Section{Title: "Speed by country", Chart: &Chart{ID: "bycountry", Kind: "area", Unit: "bps", T: b.times(), Step: b.step, Zoom: true,
 		Series: stackTop(flat, 7, countryName, b)}})
-	t := &Table{ID: "countries", Cols: []Col{{Name: "Country", Sub: "Code"}, {Name: "Data", Num: true}, {Name: "Share", Num: true}, {Name: "Blocks", Num: true}, {Name: "GeoIP"}}, Empty: "No traffic to other countries in this range."}
+	t := &Table{ID: "countries", Cols: []Col{{Name: "Country", Sub: "Code"}, {Name: "Data", Num: true}, {Name: "Share", Num: true}, {Name: "Blocked", Num: true}, {Name: "GeoIP rule"}}, Empty: "No traffic to other countries in this range."}
 	seen := map[string]bool{}
 	for cc := range bytes {
 		seen[cc] = true
@@ -700,7 +706,6 @@ func buildMap(ctx context.Context, a *App, q *Query, r *Report) error {
 	return nil
 }
 
-var sevWord = map[string]string{"High": "high", "Med": "medium", "Low": "low"}
 var sevRank = map[string]int{"High": 3, "Med": 2, "Low": 1}
 
 // threatsByCountry counts the alerts of the given levels per country (not
@@ -756,11 +761,54 @@ func portName(p int64) string {
 	return ""
 }
 
+// searchSQL is the condition for a text typed in a list's search field: part of
+// one of the words, the whole of one of the numbers, or a device name or a
+// service as the page shows them. The column names are ours, the text goes in
+// as a value.
+func (a *App) searchSQL(text string, words, numbers []string) (string, []any) {
+	var or []string
+	var args []any
+	// only where the text can be: a word is never part of an address or a port
+	address := strings.Trim(text, "0123456789abcdefABCDEF.:%_") == ""
+	for _, c := range words {
+		if address || c != "src" && c != "dst" && c != "real_src" {
+			or, args = append(or, c+` LIKE ?`), append(args, "%"+text+"%")
+		}
+	}
+	if n, err := strconv.ParseUint(text, 10, 32); err == nil {
+		for _, c := range numbers {
+			or, args = append(or, c+`=?`), append(args, int64(n))
+		}
+	}
+	low := strings.ToLower(text)
+	var ips []any
+	a.mu.RLock()
+	for ip, n := range a.allNames() {
+		if len(ips) < 1000 && strings.Contains(strings.ToLower(n), low) {
+			ips = append(ips, ip)
+		}
+	}
+	a.mu.RUnlock()
+	if len(ips) > 0 {
+		in := ` IN (?` + strings.Repeat(",?", len(ips)-1) + `)`
+		or, args = append(or, `src`+in, `dst`+in), append(append(args, ips...), ips...)
+	}
+	for p, n := range portNames {
+		if strings.Contains(strings.ToLower(n), low) {
+			or, args = append(or, `dport=?`), append(args, p)
+		}
+	}
+	return ` AND (` + strings.Join(or, ` OR `) + `)`, args
+}
+
 func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 	long := a.useRollups(q)
 	r.Long = long
 	from, to := q.span()
 	act, ifc, text, cc := q.f("action"), q.f("iface"), q.f("q"), strings.ToUpper(q.f("cc"))
+	if act != "block" && act != "pass" {
+		act = ""
+	}
 	own := q.f("own")   // "show": also the passes to and from OPNsense itself
 	hide := q.f("hide") // a rule whose entries are left out
 	where := ` FROM fw WHERE ts>=? AND ts<?`
@@ -769,6 +817,7 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		where += ` AND rule<>?`
 		args = append(args, hide)
 	}
+	ownLeft := false // the list leaves entries out that the hourly totals hold
 	if own != "show" {
 		own = ""
 		a.mu.RLock()
@@ -777,7 +826,8 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 			ips = append(ips, ip)
 		}
 		a.mu.RUnlock()
-		if len(ips) > 0 {
+		if len(ips) > 0 && act != "block" {
+			ownLeft = true
 			ph := strings.TrimSuffix(strings.Repeat("?,", len(ips)), ",")
 			where += ` AND NOT (action='pass' AND (src IN (` + ph + `) OR dst IN (` + ph + `)))`
 			for range 2 {
@@ -787,11 +837,9 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 			}
 		}
 	}
-	if act == "block" || act == "pass" {
+	if act != "" {
 		where += ` AND action=?`
 		args = append(args, act)
-	} else {
-		act = ""
 	}
 	if ifc != "" {
 		where += ` AND iface=?`
@@ -802,22 +850,31 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		args = append(args, cc)
 	}
 	if text != "" {
-		l := "%" + text + "%"
-		where += ` AND (src LIKE ? OR dst LIKE ? OR rule LIKE ? OR proto LIKE ? OR CAST(dport AS TEXT)=? OR CAST(sport AS TEXT)=?)`
-		args = append(args, l, l, l, l, text, text)
+		w, wa := a.searchSQL(text, []string{"src", "dst", "rule", "proto", "iface"}, []string{"dport", "sport"})
+		where, args = where+w, append(args, wa...)
 	}
-	ifOpts := [][2]string{{"", "All"}}
 	ruleOpts := [][2]string{{"", "None"}}
-	if rows, err := a.st.db.QueryContext(ctx, `SELECT rule, COUNT(*) n FROM fw WHERE ts>=? AND ts<? AND rule<>'' GROUP BY rule ORDER BY n DESC LIMIT 100`, from, to); err == nil {
+	// the rules of the range, most used first; long ranges read the hourly totals
+	ruleQ := `SELECT rule, COUNT(*) c FROM fw WHERE ts>=? AND ts<? AND rule<>'' GROUP BY rule ORDER BY c DESC LIMIT 100`
+	if long {
+		ruleQ = `SELECT rule, SUM(n) c FROM fw_h WHERE ts>=? AND ts<? AND rule<>'' GROUP BY rule ORDER BY c DESC LIMIT 100`
+	}
+	if rows, err := a.st.db.QueryContext(ctx, ruleQ, from, to); err == nil {
 		for rows.Next() {
 			var rl string
-			var n int64
-			rows.Scan(&rl, &n)
-			ruleOpts = append(ruleOpts, [2]string{rl, rl + " (" + fmtNum(n) + ")"})
+			var c int64
+			if rows.Scan(&rl, &c) == nil {
+				ruleOpts = append(ruleOpts, [2]string{rl, rl + " (" + fmtNum(c) + ")"})
+			}
 		}
 		rows.Close()
 	}
-	if rows, err := a.st.db.QueryContext(ctx, `SELECT DISTINCT iface FROM fw WHERE ts>=? AND ts<? ORDER BY iface LIMIT 64`, from, to); err == nil {
+	if hide != "" && len(ruleOpts) == 1 {
+		ruleOpts = append(ruleOpts, [2]string{hide, hide})
+	}
+	ifOpts := [][2]string{{"", "All"}}
+	// the interfaces of the last hour of the range: reading a whole day of entries for them takes long
+	if rows, err := a.st.db.QueryContext(ctx, `SELECT DISTINCT iface FROM fw WHERE ts>=? AND ts<? ORDER BY iface LIMIT 64`, max(from, to-hourMS), to); err == nil {
 		for rows.Next() {
 			var s string
 			if rows.Scan(&s) == nil && s != "" {
@@ -827,7 +884,7 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		rows.Close()
 	}
 	r.Filters = []Filter{
-		{Key: "action", Label: "Action", Type: "select", Value: act, Options: [][2]string{{"", "All"}, {"block", "Block"}, {"pass", "Pass"}}},
+		{Key: "action", Label: "Action", Type: "select", Value: act, Options: [][2]string{{"", "All"}, {"block", "Blocked"}, {"pass", "Allowed"}}},
 		{Key: "iface", Label: "Interface", Type: "select", Value: ifc, Options: ifOpts},
 		{Key: "cc", Label: "Country", Type: "text", Value: cc},
 		{Key: "q", Label: "Search", Type: "text", Value: text},
@@ -835,13 +892,66 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		{Key: "hide", Label: "Hide rule", Type: "select", Value: hide, Options: ruleOpts},
 	}
 	var n, nb, np, nsrc, nport int64
-	a.st.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0), COUNT(DISTINCT src), COUNT(DISTINCT dport)`+where, args...).Scan(&n, &nb, &np, &nsrc, &nport)
+	var total *int64
+	srcV, portV := "", ""
+	// the hourly totals, which know the action, the rule and the country
+	hourly := func() {
+		w, la := ` FROM fw_h WHERE ts>=? AND ts<?`, []any{from, to}
+		if hide != "" {
+			w += ` AND rule<>?`
+			la = append(la, hide)
+		}
+		if act != "" {
+			w += ` AND action=?`
+			la = append(la, act)
+		}
+		if cc != "" {
+			w += ` AND cc=?`
+			la = append(la, cc)
+		}
+		a.st.db.QueryRowContext(ctx, `SELECT COALESCE(SUM(n),0), COALESCE(SUM(CASE WHEN action='block' THEN n END),0), COALESCE(SUM(CASE WHEN action='pass' THEN n END),0)`+w, la...).Scan(&n, &nb, &np)
+		if !a.rawOld(q) {
+			total = &n // the list holds the same entries
+		}
+	}
+	switch {
+	case !long:
+		a.st.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0), COUNT(DISTINCT src), COUNT(DISTINCT dport)`+where, args...).Scan(&n, &nb, &np, &nsrc, &nport)
+		srcV, portV = fmtNum(nsrc), fmtNum(nport)
+		total = &n
+	case ifc == "" && text == "" && !ownLeft:
+		hourly()
+	default:
+		// a long range with an interface, a text or OPNsense's own passes left out: counted
+		// from the entries, if that is quick enough
+		cctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+		err := a.st.db.QueryRowContext(cctx, `SELECT COUNT(*), COALESCE(SUM(action='block'),0), COALESCE(SUM(action='pass'),0)`+where, args...).Scan(&n, &nb, &np)
+		cancel()
+		switch {
+		case err == nil && !a.rawOld(q):
+			total = &n
+		case err == nil:
+			hourly() // part of the entries is gone
+			total = nil
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case ifc == "" && text == "":
+			hourly()
+			r.Notes = append(r.Notes, "The totals of this range also count what OPNsense itself sent and received.")
+		default:
+			return fmt.Errorf("too many entries to search %s with these filters: pick a shorter range (6 hours or less is quick)", strings.ToLower(r.RangeText))
+		}
+	}
+	if long {
+		srcV, portV = "—", "—"
+		r.Notes = append(r.Notes, fmt.Sprintf("Over %d hours, totals and the chart come from the hourly totals (updated every 10 minutes), and the list is sorted by time only. Different sources and ports are counted for %d hours or less.", int(rawSpan.Hours()), int(rawSpan.Hours())))
+	}
 	r.Stats = []Stat{
 		{Label: "Entries", Value: fmtNum(n), Sub: "matching the filters"},
 		{Label: "Blocked", Value: fmtNum(nb), Color: "#e11d48"},
-		{Label: "Passed", Value: fmtNum(np)},
-		{Label: "Sources", Value: fmtNum(nsrc), Sub: "different addresses"},
-		{Label: "Ports", Value: fmtNum(nport), Sub: "different destination ports"},
+		{Label: "Allowed", Value: fmtNum(np)},
+		{Label: "Sources", Value: srcV, Sub: "different addresses"},
+		{Label: "Ports", Value: portV, Sub: "different destination ports"},
 	}
 	b := a.bucketsFor(q, long)
 	var ser map[string][][]float64
@@ -863,7 +973,10 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		}
 		ser, err = a.seriesQuery(ctx, b, `SELECT %[1]s k, action, SUM(n)`+w+` GROUP BY k, action`, 1, la...)
 		if ifc != "" || text != "" {
-			r.Notes = append(r.Notes, "The hourly totals used for this range have no interface or text: the chart ignores those filters.")
+			r.Notes = append(r.Notes, "The hourly totals have no interface or text: the chart ignores those filters.")
+		}
+		if ownLeft {
+			r.Notes = append(r.Notes, "The chart also counts what OPNsense itself sent and received.")
 		}
 	} else {
 		ser, err = a.seriesQuery(ctx, b, `SELECT %[1]s k, action, COUNT(*)`+where+` GROUP BY k, action`, 1, args...)
@@ -878,18 +991,22 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 		return make([]float64, b.n)
 	}
 	r.add(&Section{Title: "Entries over time", Note: "Click a bar or drag across the chart to zoom in.", Chart: &Chart{ID: "events", Kind: "bar", Unit: "n", T: b.times(), Step: b.step, Zoom: true,
-		Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: pick("block")}, {Name: "Passed", Color: "#2dd4bf", V: pick("pass")}}}})
+		Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: pick("block")}, {Name: "Allowed", Color: "#2dd4bf", V: pick("pass")}}}})
 	a.rawGone(q, r)
 	names := a.namesSnapshot()
-	t := &Table{ID: "log", Empty: "No entries match. Only rules with “Log” ticked appear.", Cols: []Col{
+	sortBy := []string{"ts", "action", "iface", "dir", "proto", "src", "sport", "cc", "dst", "dport", "rule"}
+	if long {
+		sortBy = []string{"ts"} // sorting millions of entries by another column takes minutes
+	}
+	t := &Table{ID: "log", Empty: "No entry matches. Only rules with logging on appear here.", Cols: []Col{
 		{Name: "Time"}, {Name: "Action"}, {Name: "Interface"}, {Name: "Dir"}, {Name: "Proto"},
 		{Name: "Source", Sub: "Source name"}, {Name: "Src port", Num: true}, {Name: "Country"},
 		{Name: "Destination", Sub: "Destination name"}, {Name: "Dst port", Num: true, Sub: "Service"}, {Name: "Rule"},
 	}}
 	err = a.pagedTable(ctx, q, t, pagedSpec{
-		from: where, args: args,
+		from: where, args: args, total: total,
 		cols:    []string{"ts", "action", "iface", "dir", "proto", "src", "sport", "cc", "dst", "dport", "rule"},
-		sortBy:  []string{"ts", "action", "iface", "dir", "proto", "src", "sport", "cc", "dst", "dport", "rule"},
+		sortBy:  sortBy,
 		defSort: "ts DESC",
 		scan: func(rows *sql.Rows) ([]Cell, error) {
 			var ts, sport, dport int64
@@ -909,9 +1026,6 @@ func buildFwLog(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.add(&Section{Title: "Entries", Table: t})
 	return err
 }
-
-// ccTitle is a country's name, without the code countryName adds.
-func ccTitle(cc string) string { return strings.TrimSuffix(countryName(cc), " ("+cc+")") }
 
 func onOff(b bool) string {
 	if b {
@@ -947,11 +1061,16 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	if v := ev[""]; v != nil {
 		bl = v[0]
 	}
-	r.Stats = []Stat{{Label: "Blocks", Value: fmtNum(int64(sum(bl))), Sub: r.RangeText, Color: "#e11d48"}}
-	r.add(&Section{Title: "Blocks over time", Chart: &Chart{ID: "blocks", Kind: "bar", Unit: "n", T: b.times(), Step: b.step, Zoom: true, Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: bl}}}})
+	r.Stats = []Stat{{Label: "Blocked", Value: fmtNum(int64(sum(bl))), Sub: r.RangeText, Color: "#e11d48"}}
+	r.add(&Section{Title: "Blocked over time", Chart: &Chart{ID: "blocks", Kind: "bar", Unit: "n", T: b.times(), Step: b.step, Zoom: true, Series: []Series{{Name: "Blocked", Color: "#f43f5e", V: bl}}}})
 	// trend lines: about 30 points over the range
 	sb := newBucketer(q.From, q.To, max(q.To.Sub(q.From).Milliseconds()/30, 60000))
 	if long {
+		sb = newBucketer(q.From, q.To, max(q.To.Sub(q.From).Milliseconds()/30, hourMS))
+	}
+	addrs, dports, day0 := a.st.lists(from, "src")
+	perDay := long && !strings.Contains(addrs, "fw_src_h")
+	if perDay {
 		sb = newBucketer(q.From, q.To, 24*hourMS)
 	}
 	trend := func(query string, keys []string, args ...any) map[string][]float64 {
@@ -974,15 +1093,14 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 		return out
 	}
 	names := a.namesSnapshot()
-	day0 := dayStart(from)
 	// sources
-	st := &Table{ID: "sources", Cols: []Col{{Name: "Source", Sub: "Name"}, {Name: "Country (remote side)", Sub: "Country name"}, {Name: "Blocks", Num: true}, {Name: "Trend", NoSort: true}, {Name: "First", Num: false}, {Name: "Last"}}, Empty: "No blocks recorded."}
+	st := &Table{ID: "sources", Cols: []Col{{Name: "Source", Sub: "Name"}, {Name: "Country (remote side)", Sub: "Country name"}, {Name: "Blocked", Num: true}, {Name: "Trend", NoSort: true}, {Name: "First", Num: false}, {Name: "Last"}}, Empty: "Nothing blocked in this period."}
 	var keys []string
 	var rows *sql.Rows
 	if long {
-		rows, err = a.st.db.QueryContext(ctx, `SELECT remote, MAX(cc), SUM(n) t, MIN(day), MAX(day) FROM fw_src_d WHERE day>=? AND day<? GROUP BY remote ORDER BY t DESC LIMIT 500`, day0, to)
+		rows, err = a.st.db.QueryContext(ctx, `SELECT ip, MAX(cc), SUM(n) t, MIN(ts), MAX(ts) FROM `+addrs+` WHERE ts>=? AND ts<? GROUP BY ip ORDER BY t DESC LIMIT 500`, day0, to)
 	} else {
-		rows, err = a.st.db.QueryContext(ctx, `SELECT src, MAX(cc), COUNT(*) t, MIN(ts), MAX(ts) FROM fw WHERE ts>=? AND ts<? AND action='block' GROUP BY src ORDER BY t DESC LIMIT 500`, from, to)
+		rows, err = a.st.db.QueryContext(ctx, `SELECT src, MAX(cc), COUNT(*) t, MIN(ts), MAX(ts) FROM fw WHERE ts>=? AND ts<? AND action='block' GROUP BY +src ORDER BY t DESC LIMIT 500`, from, to)
 	}
 	if err != nil {
 		return err
@@ -1001,7 +1119,7 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	rows.Close()
 	var tr map[string][]float64
 	if long {
-		tr = trendDaily(ctx, a, `SELECT day, remote, SUM(n) FROM fw_src_d WHERE day>=? AND day<? AND remote IN () GROUP BY day, remote`, keys, sb, day0, to)
+		tr = trendDaily(ctx, a, `SELECT ts, ip, SUM(n) FROM `+addrs+` WHERE ts>=? AND ts<? AND ip IN () GROUP BY ts, ip`, keys, sb, day0, to)
 	} else {
 		tr = trend(`SELECT %[1]s k, src, COUNT(*) FROM fw WHERE ts>=? AND ts<? AND action='block' AND src IN () GROUP BY k, src`, keys, from, to)
 	}
@@ -1010,10 +1128,10 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	}
 	r.add(&Section{Title: "Top blocked sources", Table: st})
 	// ports
-	pt := &Table{ID: "ports", Cols: []Col{{Name: "Port", Num: true}, {Name: "Proto"}, {Name: "Service"}, {Name: "Blocks", Num: true}, {Name: "Sources", Num: true}, {Name: "Trend", NoSort: true}}, Empty: "No blocks recorded."}
+	pt := &Table{ID: "ports", Cols: []Col{{Name: "Port", Num: true}, {Name: "Proto"}, {Name: "Service"}, {Name: "Blocked", Num: true}, {Name: "Sources", Num: true}, {Name: "Trend", NoSort: true}}, Empty: "Nothing blocked in this period."}
 	keys = nil
 	if long {
-		rows, err = a.st.db.QueryContext(ctx, `SELECT dport, MAX(proto), SUM(n) t, 0 FROM fw_port_d WHERE day>=? AND day<? GROUP BY dport ORDER BY t DESC LIMIT 500`, day0, to)
+		rows, err = a.st.db.QueryContext(ctx, `SELECT dport, MAX(proto), SUM(n) t, 0 FROM `+dports+` WHERE ts>=? AND ts<? GROUP BY dport ORDER BY t DESC LIMIT 500`, day0, to)
 	} else {
 		rows, err = a.st.db.QueryContext(ctx, `SELECT dport, MAX(proto), COUNT(*) t, COUNT(DISTINCT src) FROM fw WHERE ts>=? AND ts<? AND action='block' AND dport>0 GROUP BY dport ORDER BY t DESC LIMIT 500`, from, to)
 	}
@@ -1033,7 +1151,7 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	}
 	rows.Close()
 	if long {
-		tr = trendDaily(ctx, a, `SELECT day, CAST(dport AS TEXT), SUM(n) FROM fw_port_d WHERE day>=? AND day<? AND CAST(dport AS TEXT) IN () GROUP BY day, dport`, keys, sb, day0, to)
+		tr = trendDaily(ctx, a, `SELECT ts, CAST(dport AS TEXT), SUM(n) FROM `+dports+` WHERE ts>=? AND ts<? AND CAST(dport AS TEXT) IN () GROUP BY ts, dport`, keys, sb, day0, to)
 	} else {
 		tr = trend(`SELECT %[1]s k, CAST(dport AS TEXT), COUNT(*) FROM fw WHERE ts>=? AND ts<? AND action='block' AND CAST(dport AS TEXT) IN () GROUP BY k, dport`, keys, from, to)
 	}
@@ -1042,7 +1160,7 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	}
 	r.add(&Section{Title: "Top targeted ports", Half: true, Table: pt})
 	// rules
-	rt := &Table{ID: "rules", Cols: []Col{{Name: "Rule"}, {Name: "Interface"}, {Name: "Blocks", Num: true}, {Name: "Trend", NoSort: true}}, Empty: "No blocks recorded."}
+	rt := &Table{ID: "rules", Cols: []Col{{Name: "Rule"}, {Name: "Interface"}, {Name: "Blocked", Num: true}, {Name: "Trend", NoSort: true}}, Empty: "Nothing blocked in this period."}
 	keys = nil
 	if long {
 		rows, err = a.st.db.QueryContext(ctx, `SELECT rule, '', SUM(n) t FROM fw_h WHERE ts>=? AND ts<? AND action='block' GROUP BY rule ORDER BY t DESC LIMIT 500`, from, to)
@@ -1069,9 +1187,13 @@ func buildTops(ctx context.Context, a *App, q *Query, r *Report) error {
 	for i, k := range keys {
 		rt.Rows[i][3].S = tr[k]
 	}
-	r.add(&Section{Title: "Top block rules hit", Half: true, Table: rt})
+	r.add(&Section{Title: "Rules that blocked most", Half: true, Table: rt})
 	if long {
-		r.Notes = append(r.Notes, "This range uses daily totals: per day, the 1,000 busiest sources and 300 busiest ports are kept.")
+		note := fmt.Sprintf("Counted per hour: the %d busiest senders and %d busiest ports of every hour are kept.", topSrcHour, topPortsHour)
+		if perDay {
+			note = "Counted per day: the 1,000 busiest senders and 300 busiest ports of every day are kept."
+		}
+		r.Notes = append(r.Notes, note)
 	}
 	return nil
 }
@@ -1142,7 +1264,7 @@ func buildTraffic(ctx context.Context, a *App, q *Query, r *Report) error {
 		if ip == "other" {
 			continue
 		}
-		down[ip], up[ip] = toBps(v[0], b.step), toBps(v[1], b.step)
+		down[ip], up[ip] = toBps(v[0], b), toBps(v[1], b)
 	}
 	// the same devices in both charts: the top by download + upload
 	tot := map[string]float64{}
@@ -1178,8 +1300,8 @@ func buildTraffic(ctx context.Context, a *App, q *Query, r *Report) error {
 	if wan != nil {
 		wIn, wOut = wan[0], wan[1]
 	}
-	ds := append(stack(down), Series{Name: "WAN total", Color: "#94a3b8", V: toBps(wIn, b.step), Line: true})
-	us := append(stack(up), Series{Name: "WAN total", Color: "#94a3b8", V: toBps(wOut, b.step), Line: true})
+	ds := append(stack(down), Series{Name: "WAN total", Color: "#94a3b8", V: toBps(wIn, b), Line: true})
+	us := append(stack(up), Series{Name: "WAN total", Color: "#94a3b8", V: toBps(wOut, b), Line: true})
 	active := 0
 	for _, v := range tot {
 		if v > 0 {
@@ -1189,8 +1311,8 @@ func buildTraffic(ctx context.Context, a *App, q *Query, r *Report) error {
 	r.Stats = []Stat{
 		{Label: "Downloaded", Value: fmtBytes(int64(sum(wIn))), Sub: "over WAN"},
 		{Label: "Uploaded", Value: fmtBytes(int64(sum(wOut))), Sub: "over WAN"},
-		{Label: "Peak download", Value: fmtBps(int64(peak(toBps(wIn, b.step)))), Sub: "average per " + stepText(b.step)},
-		{Label: "Peak upload", Value: fmtBps(int64(peak(toBps(wOut, b.step)))), Sub: "average per " + stepText(b.step)},
+		{Label: "Peak download", Value: fmtBps(int64(peak(toBps(wIn, b)))), Sub: "average per " + stepText(b.step)},
+		{Label: "Peak upload", Value: fmtBps(int64(peak(toBps(wOut, b)))), Sub: "average per " + stepText(b.step)},
 		{Label: "Active devices", Value: fmtNum(int64(active))},
 	}
 	dc := &Chart{ID: "download", Kind: "area", Unit: "bps", T: b.times(), Step: b.step, Zoom: true, Series: ds}
@@ -1216,13 +1338,13 @@ func buildTraffic(ctx context.Context, a *App, q *Query, r *Report) error {
 		if all > 0 {
 			share = (d + u) / all * 100
 		}
-		ct.Rows = append(ct.Rows, []Cell{ipC(ip, names[ip]), bytesC(int64(d)), bytesC(int64(u)), bytesC(int64(d + u)), pctC(share), bpsC(int64(peak(toBps(v[0], b.step)))), bpsC(int64(peak(toBps(v[1], b.step))))})
+		ct.Rows = append(ct.Rows, []Cell{ipC(ip, names[ip]), bytesC(int64(d)), bytesC(int64(u)), bytesC(int64(d + u)), pctC(share), bpsC(int64(peak(toBps(v[0], b)))), bpsC(int64(peak(toBps(v[1], b))))})
 	}
 	sort.Slice(ct.Rows, func(i, j int) bool { return ct.Rows[i][3].V.(int64) > ct.Rows[j][3].V.(int64) })
 	r.add(&Section{Title: "Devices", Table: ct})
 	it := &Table{ID: "interfaces", Cols: []Col{{Name: "Interface"}, {Name: "In", Num: true}, {Name: "Out", Num: true}, {Name: "Peak in", Num: true}, {Name: "Peak out", Num: true}}, Empty: "No traffic recorded."}
 	for name, v := range tr {
-		it.Rows = append(it.Rows, []Cell{txtC(name), bytesC(int64(sum(v[0]))), bytesC(int64(sum(v[1]))), bpsC(int64(peak(toBps(v[0], b.step)))), bpsC(int64(peak(toBps(v[1], b.step))))})
+		it.Rows = append(it.Rows, []Cell{txtC(name), bytesC(int64(sum(v[0]))), bytesC(int64(sum(v[1]))), bpsC(int64(peak(toBps(v[0], b)))), bpsC(int64(peak(toBps(v[1], b))))})
 	}
 	sort.Slice(it.Rows, func(i, j int) bool { return it.Rows[i][1].V.(int64) > it.Rows[j][1].V.(int64) })
 	r.add(&Section{Title: "Interfaces", Note: "As seen by the firewall: on WAN, in is download; on a LAN, in is what its devices send.", Table: it})
@@ -1268,9 +1390,8 @@ func buildThreats(ctx context.Context, a *App, q *Query, r *Report) error {
 	where := ` FROM alerts WHERE ts>=? AND ts<?` + muted + sevSQL
 	args := []any{from, to}
 	if text != "" {
-		l := "%" + text + "%"
-		where += ` AND (sig LIKE ? OR src LIKE ? OR dst LIKE ? OR real_src LIKE ? OR class LIKE ? OR CAST(sid AS TEXT)=?)`
-		args = append(args, l, l, l, l, l, text)
+		w, wa := a.searchSQL(text, []string{"sig", "src", "dst", "real_src", "class", "action"}, []string{"sid", "dport"})
+		where, args = where+w, append(args, wa...)
 	}
 	cnt := map[string]int64{}
 	{
@@ -1329,7 +1450,19 @@ func buildThreats(ctx context.Context, a *App, q *Query, r *Report) error {
 		chart.Series = chart.Series[:1]
 	}
 	r.add(&Section{Title: "Alerts over time", Chart: chart})
-	a.rawGone(q, r)
+	if a.rawOld(q) {
+		note := fmt.Sprintf("Low alerts are listed for %d days; older ones only count in the totals and the chart.", a.st.keepDays())
+		var gone int64
+		for _, g := range a.goneAlerts(ctx, from, to) {
+			if sev != "high" || g.Sev == "High" {
+				gone += int64(g.N)
+			}
+		}
+		if gone > 0 {
+			note += fmt.Sprintf(" %s older high or medium alerts can't be listed either: their details were already deleted.", fmtNum(gone))
+		}
+		r.Notes = append(r.Notes, note)
+	}
 	names := a.namesSnapshot()
 	senderSQL := `CASE WHEN real_src<>'' THEN real_src ELSE src END`
 	// by signature

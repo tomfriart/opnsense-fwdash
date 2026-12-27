@@ -40,13 +40,55 @@ func (a *App) handlePanel(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
-	rep, err := a.buildReport(ctx, p, &q, true)
+	rep, err := a.buildReport(ctx, p, &q, false) // the page draws from the numbers
 	if err != nil {
 		log.Printf("panel %s: %v", p.ID, err)
 		jsonErr(w, 500, "could not read the data for this panel")
 		return
 	}
+	rep.noNulls()
 	writeJSON(w, rep)
+}
+
+// noNulls makes empty lists [] in the JSON instead of null: the page loops over them.
+func (r *Report) noNulls() {
+	if r.Sections == nil {
+		r.Sections = []*Section{}
+	}
+	for _, s := range r.Sections {
+		if c := s.Chart; c != nil {
+			if c.T == nil {
+				c.T = []int64{}
+			}
+			if c.Series == nil {
+				c.Series = []Series{}
+			}
+			for i := range c.Series {
+				if c.Series[i].V == nil {
+					c.Series[i].V = []float64{}
+				}
+			}
+		}
+		if t := s.Table; t != nil {
+			if t.Cols == nil {
+				t.Cols = []Col{}
+			}
+			if t.Rows == nil {
+				t.Rows = [][]Cell{}
+			}
+		}
+		if m := s.Map; m != nil {
+			if m.Values == nil {
+				m.Values = map[string]float64{}
+			}
+			if m.Blocked == nil {
+				m.Blocked = []string{}
+			}
+			if m.Dots == nil {
+				m.Dots = []MapDot{}
+			}
+		}
+	}
 }
 
 // buildOrNote builds a panel; a failing panel becomes a note, so one bad

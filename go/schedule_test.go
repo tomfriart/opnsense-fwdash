@@ -53,6 +53,7 @@ func newTestApp(t *testing.T) (*App, *Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { st.Close() })
 	a := NewApp(&OPN{}, NewGeo(t.TempDir()), st, NewHub())
 	a.notif = NewNotifier(st, NewHub())
 	cfg := a.notif.Settings()

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -26,14 +28,24 @@ func env(k, def string) string {
 }
 
 func main() {
-	// OPNSENSE_URL may be a full URL or just an address: 192.168.1.1 or 192.168.1.1:442
-	base := firewallURL(env("OPNSENSE_URL", env("OPNSENSE_HOST", "")))
-	key, secret := os.Getenv("OPNSENSE_KEY"), os.Getenv("OPNSENSE_SECRET")
-	if base == "" || key == "" || secret == "" {
-		log.Fatal("OPNSENSE_URL (or OPNSENSE_HOST), OPNSENSE_KEY and OPNSENSE_SECRET must be set")
-	}
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
+	}
+	base, key, secret := opnsenseLogin()
+	if base == "" || key == "" || secret == "" {
+		log.Fatal("OPNSENSE_URL (or OPNSENSE_HOST), OPNSENSE_KEY and OPNSENSE_SECRET (or their _FILE secrets) must be set")
+	}
+	insecure := env("OPNSENSE_INSECURE_TLS", "false") == "true"
+	opn := NewOPN(base, key, secret, insecure)
+	if fp := os.Getenv("OPNSENSE_TLS_FINGERPRINT"); fp != "" {
+		if err := opn.PinCert(fp); err != nil {
+			log.Fatal(err)
+		}
+	} else if insecure {
+		log.Printf("warning: OPNSENSE_INSECURE_TLS accepts any certificate; set OPNSENSE_TLS_FINGERPRINT to trust only the one of your OPNsense")
+	}
+	if len(os.Args) > 1 && os.Args[1] == "probe" {
+		os.Exit(runProbe(context.Background(), os.Stdout, opn))
 	}
 	dataDir := env("DATA_DIR", "/data")
 	staticDir := env("STATIC_DIR", "/static")
@@ -43,6 +55,17 @@ func main() {
 	}
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		log.Fatal(err)
+	}
+	// SQLite's temporary files (the daily copy sorts whole indexes) go to the data
+	// volume: the container's /tmp is a small in-memory disk
+	tmpDir := filepath.Join(dataDir, "tmp")
+	os.RemoveAll(tmpDir)
+	if os.MkdirAll(tmpDir, 0o700) == nil {
+		os.Setenv("SQLITE_TMPDIR", tmpDir)
+	}
+	keep, err := strconv.Atoi(env("BACKUP_KEEP", "3"))
+	if err != nil || keep < 0 {
+		log.Fatal("BACKUP_KEEP must be a number: how many daily copies of the database to keep (0 = none)")
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -57,16 +80,13 @@ func main() {
 	go geo.Run(ctx)
 
 	hub := NewHub()
-	opn := NewOPN(base, key, secret, env("OPNSENSE_INSECURE_TLS", "false") == "true")
 	app := NewApp(opn, geo, st, hub)
 	app.notif = NewNotifier(st, hub)
-	app.dataDir = dataDir
-	proxies, err := parseNets(os.Getenv("TRUSTED_PROXIES"))
-	if err != nil {
+	app.dataDir, app.backupKeep = dataDir, keep
+	if app.proxies, err = parseNets(os.Getenv("TRUSTED_PROXIES")); err != nil {
 		log.Fatalf("TRUSTED_PROXIES: %v", err)
 	}
-	app.proxies = proxies
-	app.ags = adguardServers(os.Getenv, env("OPNSENSE_INSECURE_TLS", "false") == "true")
+	app.ags = adguardServers(mustSecret, insecure)
 	if app.sink, err = parseSink(os.Getenv("SINK")); err != nil {
 		log.Fatal(err)
 	}
@@ -87,10 +107,26 @@ func main() {
 	app.Start(ctx)
 	app.startSelfCheck(ctx, env("SELF_VULN_CHECK", "true") != "false")
 
+	site, certs, err := webSecurity(app.Routes(noCache(pageFiles(staticDir))))
+	if err != nil {
+		log.Fatal(err)
+	}
+	g := newGuard(site, os.Getenv("ALLOWED_HOSTS")+","+os.Getenv("WEB_HOSTNAME"))
+	app.notif.hostOK = g.hostOK
+	allowOn := strings.EqualFold(env("WEB_ALLOW_ENABLED", "false"), "true")
+	if err := g.setAllow(os.Getenv("WEB_ALLOW"), allowOn); err != nil {
+		log.Fatal(err)
+	}
+	if allowOn {
+		log.Printf("web: only %s may open fwdash", os.Getenv("WEB_ALLOW"))
+	}
 	srv := &http.Server{
 		Addr:              ":" + env("HTTP_PORT", "8080"),
-		Handler:           newGuard(app.Routes(noCache(http.FileServer(http.Dir(staticDir)))), os.Getenv("ALLOWED_HOSTS")),
+		Handler:           g,
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second, // requests are small; no WriteTimeout: /api/live streams
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    64 << 10,
 	}
 	go func() {
 		<-ctx.Done()
@@ -99,11 +135,56 @@ func main() {
 		srv.Shutdown(sctx)
 	}()
 	log.Printf("fwdash listening on %s, OPNsense %s, keeping %d days", srv.Addr, base, days)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+	serve := srv.ListenAndServe
+	if certs != nil {
+		srv.TLSConfig = certs.tlsConfig()
+		go app.every(ctx, "certificate", time.Minute, func(context.Context) error { app.checkCert(certs, time.Now()); return nil })
+		serve = func() error { return srv.ListenAndServeTLS("", "") }
+	}
+	if err := serve(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
 	<-storeDone
 	st.db.Close()
+}
+
+// healthcheck is run by Docker inside the container: exit 0 when the web
+// server answers.
+func healthcheck() int {
+	c := &http.Client{Timeout: 4 * time.Second}
+	scheme := "http"
+	if !strings.EqualFold(os.Getenv("TLS_DISABLE"), "true") { // asks itself on 127.0.0.1: the certificate is for another name
+		scheme = "https"
+		c.Transport = &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}
+	}
+	resp, err := c.Get(scheme + "://127.0.0.1:" + env("HTTP_PORT", "8080") + "/api/health")
+	if err != nil {
+		return 1
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return 1
+	}
+	return 0
+}
+
+// noListing serves files but never a folder listing.
+type noListing struct{ fs http.FileSystem }
+
+func (n noListing) Open(name string) (http.File, error) {
+	f, err := n.fs.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	if st, err := f.Stat(); err == nil && st.IsDir() {
+		if idx, err := n.fs.Open(strings.TrimSuffix(name, "/") + "/index.html"); err == nil {
+			idx.Close()
+			return f, nil // a folder with an index.html: FileServer shows that
+		}
+		f.Close()
+		return nil, os.ErrNotExist
+	}
+	return f, nil
 }
 
 // noCache makes browsers revalidate the page files on every load (a cheap
@@ -125,17 +206,40 @@ func firewallURL(s string) string {
 	return s
 }
 
-// healthcheck is run by Docker inside the container: exit 0 when the web
-// server answers.
-func healthcheck() int {
-	c := &http.Client{Timeout: 4 * time.Second}
-	resp, err := c.Get("http://127.0.0.1:" + env("HTTP_PORT", "8080") + "/api/health")
+// secretEnv reads a setting from NAME, or from the file named by NAME_FILE (a
+// Docker secret, mounted under /run/secrets). A file keeps the value out of the
+// container's environment, where "docker inspect" shows it to anyone with Docker access.
+func secretEnv(name string) (string, error) {
+	direct, file := os.Getenv(name), os.Getenv(name+"_FILE")
+	if file == "" {
+		return strings.TrimSpace(direct), nil
+	}
+	if direct != "" {
+		return "", fmt.Errorf("set %s or %s_FILE, not both", name, name)
+	}
+	b, err := os.ReadFile(file)
 	if err != nil {
-		return 1
+		return "", fmt.Errorf("%s_FILE: %v", name, err)
 	}
-	resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return 1
+	return strings.TrimSpace(string(b)), nil
+}
+
+// mustSecret is secretEnv for the start: a secret file that cannot be read stops fwdash.
+func mustSecret(name string) string {
+	v, err := secretEnv(name)
+	if err != nil {
+		log.Fatal(err)
 	}
-	return 0
+	return v
+}
+
+// opnsenseLogin returns the address of OPNsense and the API key and secret, from the
+// environment or from secret files. The address may be a full URL or just an address:
+// 192.168.1.1 or 192.168.1.1:442.
+func opnsenseLogin() (base, key, secret string) {
+	base = mustSecret("OPNSENSE_URL")
+	if base == "" {
+		base = os.Getenv("OPNSENSE_HOST")
+	}
+	return firewallURL(base), mustSecret("OPNSENSE_KEY"), mustSecret("OPNSENSE_SECRET")
 }

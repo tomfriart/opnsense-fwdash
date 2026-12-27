@@ -611,7 +611,7 @@ func writeHTML(ctx context.Context, w io.Writer, reps []*Report, title string) e
 				put(`<div class="chart">` + c.SVG + `</div>` + legendHTML(c))
 			}
 			if m := s.Map; m != nil {
-				legend := `<span><i style="background:#38bdf8"></i>` + esc(m.Label) + `</span><span><i style="background:repeating-linear-gradient(45deg,#f43f5e 0 2px,#fff 2px 5px)"></i>blocked by a GeoIP rule (hatched)</span>`
+				legend := `<span><i style="background:#38bdf8"></i>` + esc(m.Label) + `</span><span><i style="background:repeating-linear-gradient(45deg,#fff 0 1.5px,#38bdf8 1.5px 4px)"></i>blocked by a GeoIP rule (striped)</span>`
 				if m.Show["b"] {
 					legend += `<span><i style="background:#f43f5e;border-radius:50%"></i>blocks (dot size: how many)</span>`
 				}

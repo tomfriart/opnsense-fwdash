@@ -2,67 +2,46 @@ package main
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
-	"net/http/httptest"
 	"testing"
 	"time"
 )
 
-func TestThreatCountsAndList(t *testing.T) {
-	a, st := newTestApp(t)
-	now := time.Now().UnixMilli()
-	add := func(key string, ts int64, sid int, sev string) {
-		st.AddAlert(Alert{TS: ts, Key: key, SID: sid, Sig: "sig " + sev, Sev: sev})
+func TestThreatCountsAndPinnedSenders(t *testing.T) {
+	a := testApp(t)
+	now := time.Now()
+	add := func(ago time.Duration, key, src, sev, action string, sid int, dst string) {
+		a.st.AddAlert(Alert{TS: now.Add(-ago).UnixMilli(), Key: key, SID: sid, Sig: "sig" + key, Sev: sev, Src: src, Dst: dst, Action: action})
 	}
-	for i := 0; i < 300; i++ {
-		add(fmt.Sprint("low", i), now-int64(i)*1000, 1, "Low")
+	for i := 0; i < 300; i++ { // a burst of low alerts
+		add(time.Minute, "low"+string(rune('a'+i%26))+string(rune('a'+i/26)), "198.51.100.1", "Low", "allowed", 1, "10.0.0.1")
 	}
-	add("h1", now-50*60*1000, 2, "High") // older than all 300 low ones
-	add("h2", now-10*60*1000, 2, "High")
-	add("m1", now-20*60*1000, 3, "Med")
-	add("old", now-2*3600*1000, 2, "High")
+	add(2*time.Minute, "h1", "203.0.113.5", "High", "blocked", 10, "10.0.0.2")
+	add(3*time.Minute, "h2", "203.0.113.5", "High", "blocked", 11, "10.0.0.3")
+	add(4*time.Minute, "h3", "203.0.113.5", "High", "allowed", 11, "10.0.0.3")
+	add(30*time.Minute, "m1", "203.0.113.9", "Med", "blocked", 20, "10.0.0.2")
+	add(5*time.Hour, "h4", "203.0.113.7", "High", "blocked", 12, "10.0.0.2")
 	ctx := context.Background()
-
-	set := a.threatSet(ctx, now-3600*1000, false)
-	if set.Counts["High"] != 2 || set.Counts["Med"] != 1 || set.Counts["Low"] != 300 {
-		t.Fatalf("counts %v", set.Counts)
+	c, err := a.countThreats(ctx, now.Add(-time.Hour).UnixMilli(), false)
+	if err != nil || c["Low"] != 300 || c["High"] != 3 || c["Med"] != 1 {
+		t.Fatalf("counts %v %v", c, err)
 	}
-	if len(set.Alerts) != 3+threatListLow {
-		t.Fatalf("want 3 medium/high + %d low, got %d", threatListLow, len(set.Alerts))
+	set := a.threatSet(ctx, now.Add(-time.Hour).UnixMilli(), false)
+	if len(set.Alerts) != 204 {
+		t.Fatalf("list: %d (low capped at 200, all medium and high kept)", len(set.Alerts))
 	}
-	for i := 1; i < len(set.Alerts); i++ {
-		if set.Alerts[i].TS < set.Alerts[i-1].TS {
-			t.Fatal("not oldest first")
+	pins := a.highAlerts(ctx)
+	if len(pins) != 2 || pins[0].Src != "203.0.113.5" || pins[0].N != 3 || len(pins[0].Sigs) != 2 || pins[0].Sigs[0].SID != 11 || pins[0].Detected != 1 || pins[0].Dsts != 2 {
+		t.Fatalf("pins: %+v", pins)
+	}
+	// hide the sender: hidden until it sends a new high alert
+	a.st.db.Exec(`INSERT INTO alert_hidden(k, ts) VALUES(?, ?)`, "src:203.0.113.5", now.UnixMilli())
+	if p := a.highAlerts(ctx); !p[0].Hidden {
+		t.Fatal("not hidden")
+	}
+	add(-time.Second, "h5", "203.0.113.5", "High", "blocked", 13, "10.0.0.2")
+	for _, p := range a.highAlerts(ctx) {
+		if p.Src == "203.0.113.5" && p.Hidden {
+			t.Fatal("a new alert after hiding should show the sender again")
 		}
-	}
-	if set.Alerts[0].Sev != "High" {
-		t.Fatalf("the oldest high alert was pushed out: %+v", set.Alerts[0])
-	}
-
-	// the live KPI counts from the database, not from the 200-alert buffer
-	if err := a.recountThreats(ctx); err != nil {
-		t.Fatal(err)
-	}
-	a.mu.Lock()
-	k := a.kpi()
-	a.mu.Unlock()
-	if k.High1h != 2 || k.Threats1h != 3 || k.Low1h != 300 {
-		t.Fatalf("kpi %+v", k)
-	}
-
-	// muted signatures are left out of counts and list
-	a.SetMuted(2, "sig High", true)
-	set = a.threatSet(ctx, now-3600*1000, false)
-	if set.Counts["High"] != 0 || len(set.Alerts) != 1+threatListLow {
-		t.Fatalf("muted still counted: %v, %d alerts", set.Counts, len(set.Alerts))
-	}
-
-	w := httptest.NewRecorder()
-	a.handleThreats(w, httptest.NewRequest("GET", "/api/threats?range=live", nil))
-	var got ThreatSet
-	json.Unmarshal(w.Body.Bytes(), &got)
-	if w.Code != 200 || got.Counts["Med"] != 1 {
-		t.Fatalf("handler: %d %s", w.Code, w.Body.String()[:min(200, w.Body.Len())])
 	}
 }

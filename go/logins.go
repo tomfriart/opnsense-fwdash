@@ -114,7 +114,7 @@ func (a *App) pollLogins(ctx context.Context) error {
 		key := fmt.Sprintf("login:%d:%s:%s", l.TS, l.User, l.From)
 		switch {
 		case !l.OK && !l.Fallback:
-			a.notif.Fire("login_failed", key, "Failed login to OPNsense", fmt.Sprintf("User %s failed to log in to %s from %s", l.User, l.Service, l.From), false)
+			a.notif.Fire("login_failed", key, "Failed login to OPNsense", fmt.Sprintf("User %s failed to log in to %s from %s", l.User, l.Service, l.From), false, a.blockButton(ctx, l.From)...)
 		case l.OK:
 			why := known.unusual(l)
 			known.add(l)

@@ -42,7 +42,7 @@ func TestNewCountryText(t *testing.T) {
 	a, _ := newTestApp(t)
 	a.opn = NewOPN(srv.URL, "k", "s", false)
 	tk := Talker{IP: "192.168.30.20", Iface: "IOT"}
-	text := a.describeNewPeer(tk, "camera", Peer{Addr: "203.0.113.9", CC: "DE", Domain: "cloud.example.com"})
+	text := a.describeNewPeer(tk, "camera", Peer{Addr: "203.0.113.9", CC: "DE", Domain: "cloud.example.com"}, 0)
 	for _, want := range []string{
 		"camera (192.168.30.20, IOT) talked to a server in Germany (DE) for the first time.",
 		"Server: 203.0.113.9 · cloud.example.com",

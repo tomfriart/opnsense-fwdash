@@ -13,6 +13,11 @@ import (
 )
 
 func (a *App) pollDevices(ctx context.Context) error {
+	a.devRun.Lock()
+	defer a.devRun.Unlock()
+	a.devMu.Lock()
+	a.devAt = time.Now()
+	a.devMu.Unlock()
 	var raw json.RawMessage
 	if err := a.opn.Get(ctx, "/api/kea/leases4/search", &raw); err != nil {
 		return err
@@ -22,18 +27,31 @@ func (a *App) pollDevices(ctx context.Context) error {
 		return err
 	}
 	var arpRaw json.RawMessage
+	var arp []ArpEntry
 	present := map[string]bool{}
 	arpOK := false
 	if err := a.opn.Get(ctx, "/api/diagnostics/interface/search_arp", &arpRaw); err == nil {
-		if arp, err := ParseArp(arpRaw); err == nil {
+		if arp, err = ParseArp(arpRaw); err == nil {
 			leases, present = MergeArp(leases, arp)
 			arpOK = true
 		}
 	} else {
 		log.Printf("arp: %v", err)
 	}
+	known, err := a.st.Devices()
+	if err != nil {
+		return err
+	}
+	held, err := a.holdNew(ctx, known, leases, present, time.Now()) // before they are stored as known
+	if err != nil {
+		return err
+	}
 	fresh := a.st.UpsertDevices(leases, time.Now().UnixMilli())
-	devs := a.st.Devices()
+	devs, err := a.st.Devices()
+	if err != nil {
+		log.Printf("devices: %v", err)
+		devs = known
+	}
 	names := map[string]string{}
 	for _, l := range leases {
 		if l.Hostname != "" {
@@ -44,12 +62,19 @@ func (a *App) pollDevices(ctx context.Context) error {
 	a.leases, a.devices, a.names, a.present = leases, devs, names, present
 	a.mu.Unlock()
 	a.hub.Send("devices", a.deviceList())
-	for _, l := range fresh {
-		name := l.Hostname
-		if name == "" {
-			name = "unknown device"
+	failed := a.syncHeld(ctx, leases, arp)
+	if failed == nil && len(held) > 0 {
+		if ps, err := a.pauseStatus(ctx); err == nil {
+			keys := []string{}
+			for _, h := range held {
+				keys = append(keys, h.Key)
+			}
+			failed = heldRule(ps, keys)
 		}
-		a.notif.Fire("new_device", "dev:"+l.MAC, "New device on "+l.Iface, name+" · "+l.IP+" · "+l.Vendor+" · "+l.MAC, false)
+	}
+	for _, l := range fresh {
+		_, waits := held[l.MAC]
+		a.tellHeld(ctx, l, waits, failed)
 	}
 	a.checkWatch(arpOK, time.Now())
 	return nil
@@ -218,6 +243,7 @@ func (a *App) handleDevice(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	out["learningSince"] = a.clientSince[ipS]
 	a.mu.RUnlock()
+	out["behaviourSince"] = a.behaviourSince(ipS)
 
 	var blocked int64
 	db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fw WHERE src=? AND action='block' AND ts>=?`, ipS, week).Scan(&blocked)

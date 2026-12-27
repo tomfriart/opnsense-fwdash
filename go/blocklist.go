@@ -83,39 +83,56 @@ func (a *App) handleBlock(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, "refusing to block a private/LAN address")
 		return
 	}
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	res, err := a.blockAddr(ctx, ip, req.Remove, req.Setup)
+	switch {
+	case errors.Is(err, errNoBlocklist) && !req.Remove:
+		jsonErr(w, 409, "setup needed: "+err.Error())
+	case err != nil:
+		jsonErr(w, 502, err.Error())
+	default:
+		writeJSON(w, res)
+	}
+}
+
+type blockResult struct {
+	OK          bool `json:"ok"`
+	Blocklisted bool `json:"blocklisted"`
+	Count       int  `json:"count"`
+	Created     bool `json:"created,omitempty"`
+}
+
+// blockAddr puts an address on the blocklist or takes it off. Without the alias it gives
+// errNoBlocklist, unless setup says that the user agreed to create it.
+func (a *App) blockAddr(ctx context.Context, ip net.IP, remove, setup bool) (blockResult, error) {
+	var no blockResult
+	if isPrivate(ip) && !remove {
+		return no, fmt.Errorf("refusing to block a private/LAN address")
+	}
 	ipS := ip.String()
 	blockMu.Lock()
 	defer blockMu.Unlock()
-	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
-	defer cancel()
 	uuid, err := a.blocklistUUID(ctx)
-	if errors.Is(err, errNoBlocklist) && !req.Remove {
-		if !req.Setup {
-			jsonErr(w, 409, "setup needed: "+err.Error())
-			return
-		}
+	if errors.Is(err, errNoBlocklist) && !remove && setup {
 		if err := a.setupBlocklist(ctx, ipS); err != nil {
-			jsonErr(w, 502, err.Error())
-			return
+			return no, err
 		}
 		log.Printf("blocklist: created alias %s and its WAN rule, with %s", blocklistAlias, ipS)
-		writeJSON(w, map[string]any{"ok": true, "blocklisted": true, "count": 1, "created": true})
-		return
+		return blockResult{OK: true, Blocklisted: true, Count: 1, Created: true}, nil
 	}
 	if err != nil {
-		jsonErr(w, 502, err.Error())
-		return
+		return no, err
 	}
 	list, err := a.blocklist(ctx)
 	if err != nil {
-		jsonErr(w, 502, err.Error())
-		return
+		return no, err
 	}
 	set := map[string]bool{}
 	for _, x := range list {
 		set[x] = true
 	}
-	if req.Remove {
+	if remove {
 		delete(set, ipS)
 	} else {
 		set[ipS] = true
@@ -130,19 +147,16 @@ func (a *App) handleBlock(w http.ResponseWriter, r *http.Request) {
 	}
 	body := map[string]any{"alias": map[string]any{"content": strings.Join(content, "\n")}}
 	if err := a.opn.Post(ctx, "/api/firewall/alias/set_item/"+uuid, body, &res); err != nil {
-		jsonErr(w, 502, err.Error())
-		return
+		return no, err
 	}
 	if res.Result != "saved" {
-		jsonErr(w, 502, "OPNsense did not save the alias (result: "+res.Result+")")
-		return
+		return no, fmt.Errorf("OPNsense did not save the alias (result: %s)", res.Result)
 	}
 	if err := a.opn.Post(ctx, "/api/firewall/alias/reconfigure", nil, nil); err != nil {
-		jsonErr(w, 502, "saved, but applying failed: "+err.Error())
-		return
+		return no, fmt.Errorf("saved, but applying failed: %w", err)
 	}
-	log.Printf("blocklist: %s %s (now %d entries)", map[bool]string{true: "removed", false: "added"}[req.Remove], ipS, len(content))
-	writeJSON(w, map[string]any{"ok": true, "blocklisted": !req.Remove, "count": len(content)})
+	log.Printf("blocklist: %s %s (now %d entries)", map[bool]string{true: "removed", false: "added"}[remove], ipS, len(content))
+	return blockResult{OK: true, Blocklisted: !remove, Count: len(content)}, nil
 }
 
 const blockRuleDesc = "fwdash: blocked addresses"

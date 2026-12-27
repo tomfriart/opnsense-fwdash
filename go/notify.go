@@ -1,24 +1,22 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"log"
-	"net"
-	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 )
 
 type NotifySettings struct {
+	TeamsURL        string          `json:"teamsUrl"` // Teams channel webhook (Workflows or Incoming Webhook)
 	NtfyURL         string          `json:"ntfyUrl"`
+	NtfyToken       string          `json:"ntfyToken"` // access token, for a server that asks for one
+	FwdashURL       string          `json:"fwdashUrl"` // where a phone opens fwdash, for the buttons in ntfy; empty = no buttons
 	TgToken         string          `json:"tgToken"`
 	TgChat          string          `json:"tgChat"`
 	DiscordURL      string          `json:"discordUrl"`
@@ -36,6 +34,8 @@ type NotifySettings struct {
 	WeeklyDay       int             `json:"weeklyDay"`       // 0 = Sunday
 	WeeklyHour      int             `json:"weeklyHour"`
 	LoginMode       string          `json:"loginMode"` // "unusual" (default) or "all": which successful logins notify
+
+	buttons string // of the message being sent now (acts.go)
 }
 
 func defaultNotify() NotifySettings {
@@ -48,7 +48,7 @@ func defaultNotify() NotifySettings {
 			"login_failed": true, "login_success": false, "cert_expiry": true, "service_down": true,
 			"dhcp_pool": true, "data_limit": true, "custom_rule": true,
 			"zenarmor_threat": true, "zenarmor_down": true, "device_watch": true,
-			"dns_bypass": true, "new_behaviour": true,
+			"dns_bypass": true, "new_behaviour": true, "self_vuln": true, "quarantine": true,
 		},
 		LoginMode: "unusual", NewCountryScope: "iot", WeeklyDay: 1, WeeklyHour: 9,
 		BwMbps: 100, BwMinutes: 2, WgMinutes: 30, SpikeTimes: 3,
@@ -59,8 +59,9 @@ func defaultNotify() NotifySettings {
 var ruleTitles = map[string]string{
 	"threat_high":     "High-severity threat",
 	"new_device":      "New device joins the network",
+	"quarantine":      "A new device is held back and waits for your approval",
 	"client_bw":       "A client goes over the bandwidth limit",
-	"wan_down":        "WAN goes down or packet loss above 5%",
+	"wan_down":        "An internet link goes down, loses over 5% of its packets, or is back",
 	"block_spike":     "Spike in blocked connections",
 	"wg_offline":      "WireGuard peer goes offline",
 	"new_country":     "A device talks to a country it never contacted before",
@@ -68,7 +69,8 @@ var ruleTitles = map[string]string{
 	"conn_lost":       "fwdash loses its connection to OPNsense or AdGuard, or was not running",
 	"config_drift":    "Important settings change (IDS, firewall rules, port forwards, aliases, users, admin access, WireGuard)",
 	"firmware_update": "An OPNsense update is available",
-	"vulnerable":      "OPNsense or fwdash itself runs a package with a new known vulnerability (CVE)",
+	"vulnerable":      "OPNsense runs a package with a new known vulnerability (CVE)",
+	"self_vuln":       "fwdash itself has a known vulnerability (its Go version, Go modules or image packages, checked daily at OSV.dev)",
 	"crowdsec_ban":    "CrowdSec bans an IP",
 	"zenarmor_threat": "Zenarmor detects malware, phishing or similar (not parked or new domains)",
 	"zenarmor_down":   "Zenarmor stops or goes into bypass mode",
@@ -78,7 +80,7 @@ var ruleTitles = map[string]string{
 	"login_success":   "Someone logs in to OPNsense",
 	"dns_bypass":      "A device skips your DNS (its own DNS server or encrypted DNS)",
 	"new_behaviour":   "A device uses a network or service it never used before",
-	"cert_expiry":     "A certificate is about to expire or its renewal failed",
+	"cert_expiry":     "A certificate on OPNsense, or the one of fwdash itself, is about to expire or its renewal failed",
 	"service_down":    "An OPNsense service stops",
 	"dhcp_pool":       "A DHCP pool is almost full (90%)",
 	"data_limit":      "A device reaches 80% or 100% of its monthly data limit",
@@ -86,24 +88,33 @@ var ruleTitles = map[string]string{
 }
 
 type Notifier struct {
-	st       *Store
-	hub      *Hub
-	mu       sync.Mutex
-	cfg      NotifySettings
-	last     map[string]time.Time // cooldown per key
-	bwSince  map[string]time.Time
-	wanAlarm bool
+	st      *Store
+	hub     *Hub
+	mu      sync.Mutex
+	cfg     NotifySettings
+	last    map[string]time.Time // cooldown per key
+	bwSince map[string]time.Time
+	wake    chan struct{}     // tells Run that there is work
+	taken   sync.Map          // jobs a channel took and the database could not note: outKey -> created
+	hostOK  func(string) bool // the names fwdash answers to (guard.go)
 }
 
 func NewNotifier(st *Store, hub *Hub) *Notifier {
-	n := &Notifier{st: st, hub: hub, cfg: defaultNotify(), last: map[string]time.Time{}, bwSince: map[string]time.Time{}}
+	n := &Notifier{st: st, hub: hub, cfg: defaultNotify(), last: map[string]time.Time{}, bwSince: map[string]time.Time{},
+		wake: make(chan struct{}, 1)}
 	if v := st.Setting("notify"); v != "" {
 		cfg := defaultNotify()
 		if json.Unmarshal([]byte(v), &cfg) == nil {
-			// rules added in later versions keep their default
+			// rules added in later versions keep their default; rules this version does not
+			// have are dropped
 			for k, on := range defaultNotify().Rules {
 				if _, ok := cfg.Rules[k]; !ok {
 					cfg.Rules[k] = on
+				}
+			}
+			for k := range cfg.Rules {
+				if _, ok := ruleTitles[k]; !ok {
+					delete(cfg.Rules, k)
 				}
 			}
 			if cfg.KeepDays < 1 || cfg.KeepDays > 365 {
@@ -128,6 +139,11 @@ func (n *Notifier) Settings() NotifySettings {
 func (n *Notifier) Save(cfg NotifySettings) error {
 	if cfg.Rules == nil {
 		cfg.Rules = map[string]bool{}
+	}
+	for k := range cfg.Rules {
+		if _, ok := ruleTitles[k]; !ok {
+			delete(cfg.Rules, k)
+		}
 	}
 	if cfg.BwMbps <= 0 {
 		cfg.BwMbps = 100
@@ -166,11 +182,38 @@ func (n *Notifier) Save(cfg NotifySettings) error {
 	if cfg.WeeklyHour < 0 || cfg.WeeklyHour > 23 {
 		cfg.WeeklyHour = 9
 	}
+	cfg.TeamsURL = strings.TrimSpace(cfg.TeamsURL)
+	if cfg.TeamsURL != "" {
+		u, err := url.Parse(cfg.TeamsURL)
+		if err != nil || u.Scheme != "https" || u.Host == "" {
+			return fmt.Errorf("the Teams webhook URL must be an https:// URL")
+		}
+	}
+	cfg.NtfyURL, cfg.DiscordURL = strings.TrimSpace(cfg.NtfyURL), strings.TrimSpace(cfg.DiscordURL)
+	cfg.TgToken, cfg.TgChat = strings.TrimSpace(cfg.TgToken), strings.TrimSpace(cfg.TgChat)
 	if cfg.DiscordURL != "" && !validDiscord(cfg.DiscordURL) {
-		return fmt.Errorf("Discord webhook must look like https://discord.com/api/webhooks/…")
+		return fmt.Errorf("the Discord webhook must look like https://discord.com/api/webhooks/…")
 	}
 	if cfg.NtfyURL != "" && !validNtfy(cfg.NtfyURL) {
-		return fmt.Errorf("ntfy URL must look like https://ntfy.sh/your-topic: a server and one topic name, nothing else")
+		return fmt.Errorf("the ntfy address must look like https://ntfy.sh/your-topic: a server and one topic name, nothing else")
+	}
+	if cfg.NtfyToken = strings.TrimSpace(cfg.NtfyToken); cfg.NtfyURL == "" {
+		cfg.NtfyToken = "" // of no use without its server
+	}
+	if cfg.NtfyToken != "" && !ntfyToken.MatchString(cfg.NtfyToken) {
+		return fmt.Errorf("the ntfy token must look like tk_…, as ntfy shows it")
+	}
+	var err error
+	if cfg.FwdashURL, err = cleanFwdashURL(cfg.FwdashURL); err != nil {
+		return err
+	}
+	if cfg.FwdashURL != "" && n.hostOK != nil {
+		if u, _ := url.Parse(cfg.FwdashURL); !n.hostOK(u.Host) {
+			return fmt.Errorf("fwdash does not answer to the name %s: add it to ALLOWED_HOSTS in docker-compose.yml, or use its IP address", u.Hostname())
+		}
+	}
+	if cfg.TgToken != "" && !tgToken.MatchString(cfg.TgToken) {
+		return fmt.Errorf("the Telegram bot token must look like 123456789:AAF…, as BotFather shows it")
 	}
 	b, _ := json.Marshal(cfg)
 	if err := n.st.SetSetting("notify", string(b)); err != nil {
@@ -201,9 +244,9 @@ func inQuiet(cfg NotifySettings, t time.Time) bool {
 	return m >= f || m < e
 }
 
-// Fire records and delivers a notification if its rule is on and the
-// same key has not fired within the cooldown.
-func (n *Notifier) Fire(rule, key, title, body string, urgent bool) {
+// Fire records a notification and hands it to Run for delivery, if its rule is on and
+// the same key has not fired within the cooldown. It does not wait for the channels.
+func (n *Notifier) Fire(rule, key, title, body string, urgent bool, acts ...Act) {
 	n.mu.Lock()
 	cfg := n.cfg
 	if !cfg.Rules[rule] {
@@ -231,86 +274,53 @@ func (n *Notifier) Fire(rule, key, title, body string, urgent bool) {
 	n.mu.Unlock()
 
 	nt := Notification{TS: time.Now().UnixMilli(), Kind: rule, Title: title, Body: body}
-	if !inQuiet(cfg, time.Now()) || urgent {
-		nt.Sent = n.deliver(cfg, title, body, urgent)
-	} else {
+	switch {
+	case inQuiet(cfg, time.Now()) && !urgent:
 		nt.Sent = "quiet hours"
+		nt.ID = n.st.AddNotification(nt)
+	case len(channelsOf(cfg)) == 0:
+		nt.Sent = sentFailed
+		nt.ID = n.st.AddNotification(nt)
+	default:
+		nt.Sent = sentQueued
+		var err error
+		if nt.ID, err = n.st.QueueNotification(nt, urgent, channelsOf(cfg), acts...); err != nil {
+			log.Printf("notifications: %v", err)
+			go n.deliver(cfg, title, body, urgent) // no database: send it once, now
+			break
+		}
+		select {
+		case n.wake <- struct{}{}:
+		default: // Run knows already
+		}
 	}
-	nt.ID = n.st.AddNotification(nt)
 	n.hub.Send("notify", nt)
 }
 
+// deliver sends a message once to every channel, now, and waits for the answers: for the
+// test buttons.
 func (n *Notifier) deliver(cfg NotifySettings, title, body string, urgent bool) string {
-	var sent []string
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	if cfg.NtfyURL != "" {
-		req, _ := http.NewRequestWithContext(ctx, "POST", cfg.NtfyURL, strings.NewReader(body))
-		req.Header.Set("Title", title)
-		req.Header.Set("Tags", "shield")
-		if urgent {
-			req.Header.Set("Priority", "high")
-		}
-		if resp, err := http.DefaultClient.Do(req); err != nil {
-			log.Printf("ntfy: request failed") // the topic URL can be a secret: not logged
+	names := channelsOf(cfg)
+	errs := make([]error, len(names))
+	var wg sync.WaitGroup
+	for i, name := range names {
+		wg.Go(func() { errs[i] = send(context.Background(), cfg, name, title, body, urgent) })
+	}
+	wg.Wait()
+	var sent, failed []string
+	for i, name := range names {
+		if errs[i] != nil {
+			log.Printf("%s: %v", name, errs[i])
+			failed = append(failed, name)
 		} else {
-			resp.Body.Close()
-			if resp.StatusCode < 300 {
-				sent = append(sent, "ntfy")
-			} else {
-				log.Printf("ntfy: HTTP %d", resp.StatusCode)
-			}
+			sent = append(sent, name)
 		}
 	}
-	if cfg.TgToken != "" && cfg.TgChat != "" {
-		// Telegram refuses messages over 4096 characters
-		payload, _ := json.Marshal(map[string]string{"chat_id": cfg.TgChat, "text": clip(title+"\n"+body, 4000)})
-		req, _ := http.NewRequestWithContext(ctx, "POST", "https://api.telegram.org/bot"+cfg.TgToken+"/sendMessage", bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := http.DefaultClient.Do(req); err != nil {
-			log.Printf("telegram: request failed")
-		} else {
-			resp.Body.Close()
-			if resp.StatusCode < 300 {
-				sent = append(sent, "Telegram")
-			} else {
-				log.Printf("telegram: HTTP %d", resp.StatusCode)
-			}
-		}
-	}
-	if cfg.DiscordURL != "" {
-		color := 0x38bdf8
-		if urgent {
-			color = 0xf43f5e
-		}
-		payload, _ := json.Marshal(map[string]any{
-			"username": "fwdash",
-			// Discord's limits: 256 characters for the title, 4096 for the text
-			"embeds": []map[string]any{{"title": clip(title, 250), "description": clip(body, 4000), "color": color, "timestamp": time.Now().UTC().Format(time.RFC3339)}},
-			// never ping @everyone or roles from alert text
-			"allowed_mentions": map[string]any{"parse": []string{}},
-		})
-		req, _ := http.NewRequestWithContext(ctx, "POST", cfg.DiscordURL, bytes.NewReader(payload))
-		req.Header.Set("Content-Type", "application/json")
-		if resp, err := http.DefaultClient.Do(req); err != nil {
-			log.Printf("discord: request failed") // the URL is a secret: not logged
-		} else {
-			resp.Body.Close()
-			if resp.StatusCode < 300 {
-				sent = append(sent, "Discord")
-			} else {
-				log.Printf("discord: HTTP %d", resp.StatusCode)
-			}
-		}
-	}
-	if len(sent) == 0 {
-		return "not sent"
-	}
-	return strings.Join(sent, " + ")
+	return sentText(sent, nil, failed)
 }
 
 // FireOnce fires at most once for this key, also across restarts (the key is
-// stored), e.g. one data-limit alert per device and month: put the period in the key.
+// stored), e.g. one alert per device and month: put the period in the key.
 func (n *Notifier) FireOnce(rule, key, title, body string, urgent bool) {
 	if n.st.Setting("once:"+key) != "" {
 		return
@@ -321,7 +331,12 @@ func (n *Notifier) FireOnce(rule, key, title, body string, urgent bool) {
 
 // Test sends a test message regardless of rules and quiet hours.
 func (n *Notifier) Test() string {
-	return n.deliver(n.Settings(), "fwdash test", "Notifications from fwdash are working.", false)
+	cfg, text := n.Settings(), "Notifications from fwdash are working."
+	if n.hasButtons() {
+		cfg.buttons = n.buttons(cfg, []Act{{Kind: "test", Label: "Try this button"}})
+		text += " In ntfy this one has a button that changes nothing: when it works, the notification goes away."
+	}
+	return n.deliver(cfg, "fwdash test", text, false)
 }
 
 // TestFirmware sends a sample of the OPNsense update alert, urgent like a real one.
@@ -386,28 +401,6 @@ func (a *App) checkBandwidth(talkers []Talker) {
 	}
 }
 
-func (a *App) checkWAN(gws []Gateway) {
-	bad := ""
-	for _, g := range gws {
-		if !strings.Contains(strings.ToUpper(g.Name), "WAN") || g.Delay < 0 {
-			continue // skip non-WAN and unmonitored gateways
-		}
-		if !g.Online {
-			bad = g.Name + " is down"
-		} else if g.Loss > 5 {
-			bad = fmt.Sprintf("%s has %.0f%% packet loss", g.Name, g.Loss)
-		}
-	}
-	n := a.notif
-	n.mu.Lock()
-	was := n.wanAlarm
-	n.wanAlarm = bad != ""
-	n.mu.Unlock()
-	if bad != "" && !was {
-		n.Fire("wan_down", "wan", "WAN problem", bad, true)
-	}
-}
-
 func (a *App) checkWG(old, cur []WGPeer) {
 	if len(old) == 0 {
 		return
@@ -439,28 +432,6 @@ func (a *App) checkBlockSpike(blocks int64, avg float64) {
 	}
 }
 
-func validDiscord(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" {
-		return false
-	}
-	switch u.Host {
-	case "discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com":
-	default:
-		return false
-	}
-	return strings.HasPrefix(u.Path, "/api/webhooks/")
-}
-
-// clip shortens s to at most n characters (not bytes, so a character is
-// never cut in half), ending with "…".
-func clip(s string, n int) string {
-	if utf8.RuneCountInString(s) <= n {
-		return s
-	}
-	return string([]rune(s)[:n-1]) + "…"
-}
-
 // repeatWindow is how long an identical notification is not sent again.
 func repeatWindow(rule string) time.Duration {
 	switch rule {
@@ -468,24 +439,4 @@ func repeatWindow(rule string) time.Duration {
 		return 24 * time.Hour
 	}
 	return 30 * time.Minute
-}
-
-var ntfyTopic = regexp.MustCompile(`^/[A-Za-z0-9_-]{1,64}$`)
-
-// validNtfy accepts only a topic URL (server + one topic name), so the
-// setting cannot be used to make fwdash post to arbitrary pages, and refuses
-// addresses of the container itself and cloud metadata services.
-func validNtfy(s string) bool {
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || !ntfyTopic.MatchString(u.Path) {
-		return false
-	}
-	h := strings.ToLower(u.Hostname())
-	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
-		return false
-	}
-	if ip := net.ParseIP(h); ip != nil && (ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() || ip.IsMulticast()) {
-		return false
-	}
-	return true
 }

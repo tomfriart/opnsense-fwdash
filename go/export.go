@@ -61,7 +61,7 @@ func (a *App) handleExport(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	names := a.displayNames()
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="fwdash-%s-%s-%s.csv"`, kind, q.Get("range"), time.Now().Format("2006-01-02-1504")))
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="fwdash-%s-%s-%s.csv"`, kind, rangeName(q.Get("range")), time.Now().Format("2006-01-02-1504")))
 	cw := csv.NewWriter(w)
 	cw.Write(head)
 	vals := make([]any, len(head))
@@ -112,4 +112,16 @@ func csvSafe(s string) string {
 		return s
 	}
 	return "'" + s
+}
+
+// rangeName keeps only letters, digits and dashes (for a download file name).
+func rangeName(v string) string {
+	b := []byte{}
+	for i := 0; i < len(v) && len(b) < 16; i++ {
+		c := v[i]
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' {
+			b = append(b, c)
+		}
+	}
+	return string(b)
 }

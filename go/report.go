@@ -157,6 +157,20 @@ type Chart struct {
 	SVG    string   `json:"svg,omitempty"`
 }
 
+// cutAfter drops the last points of a graph from a moment on.
+func (c *Chart) cutAfter(end int64) {
+	n := len(c.T)
+	for n > 1 && c.T[n-1] >= end {
+		n--
+	}
+	c.T = c.T[:n]
+	for i := range c.Series {
+		if len(c.Series[i].V) > n {
+			c.Series[i].V = c.Series[i].V[:n]
+		}
+	}
+}
+
 type Stat struct {
 	Label string `json:"label"`
 	Value string `json:"value"`
@@ -266,7 +280,10 @@ func parseQuery(v url.Values, now time.Time) (Query, error) {
 	}
 	switch {
 	case rangePresets[q.Range] > 0:
-		q.To, q.From = now, now.Add(-rangePresets[q.Range])
+		d := rangePresets[q.Range]
+		q.To, q.From = now, now.Add(-d)
+		// from the start of a step of the graph on, so the first one is whole
+		q.From = time.UnixMilli(newBucketer(q.From, q.To, pickBucket(d, d > rawSpan)).start)
 	case q.Range == "month":
 		q.From, q.To = time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()), now
 	case q.Range == "lastmonth":
@@ -331,6 +348,7 @@ func pickBucket(span time.Duration, long bool) int64 {
 type bucketer struct {
 	start, step, off int64
 	n                int
+	end              int64 // the measurements are complete up to here
 }
 
 func newBucketer(from, to time.Time, step int64) bucketer {
@@ -344,7 +362,7 @@ func newBucketer(from, to time.Time, step int64) bucketer {
 	if n < 1 {
 		n = 1
 	}
-	return bucketer{start: start, step: step, off: off, n: n}
+	return bucketer{start: start, step: step, off: off, n: n, end: to.UnixMilli()}
 }
 
 func (b bucketer) times() []int64 {
@@ -456,6 +474,9 @@ func (a *App) buildReport(ctx context.Context, p panelDef, q *Query, svg bool) (
 			}
 		}
 		if s.Chart != nil {
+			if s.Chart.Unit != "n" && s.Chart.Unit != "bytes" && s.Chart.Step >= 60000 {
+				s.Chart.cutAfter(a.measuredUntil(q))
+			}
 			s.Chart.W = chartWide
 			if s.Half {
 				s.Chart.W = chartHalf
@@ -464,7 +485,7 @@ func (a *App) buildReport(ctx context.Context, p panelDef, q *Query, svg bool) (
 				s.Chart.SVG = chartSVG(s.Chart)
 			}
 		}
-		if s.Map != nil && svg && q.f("nomap") != "1" {
+		if s.Map != nil && svg {
 			s.Map.SVG = a.mapSVG(s.Map)
 		}
 	}
@@ -476,6 +497,26 @@ func (a *App) buildReport(ctx context.Context, p panelDef, q *Query, svg bool) (
 
 // useRollups tells whether a range reaches past the raw tables.
 func (a *App) useRollups(q *Query) bool {
+	return a.rawOld(q) || q.To.Sub(q.From) > rawSpan
+}
+
+// measuredUntil is up to when the measurements of a range are complete: the
+// minute still running is stored when it ends, the hourly totals follow later.
+func (a *App) measuredUntil(q *Query) int64 {
+	end := min(q.To.UnixMilli(), q.now.Truncate(time.Minute).UnixMilli())
+	if a.useRollups(q) {
+		end = min(end, a.st.rolledUntil(q.now))
+	}
+	return end
+}
+
+// rawSpan is the longest range counted from single events. A busy firewall
+// logs millions of entries a day: past this, charts and totals come from the
+// hourly totals (rebuilt every 10 minutes), which takes milliseconds, not minutes.
+const rawSpan = 6 * time.Hour
+
+// rawOld tells whether the range starts before the single events kept.
+func (a *App) rawOld(q *Query) bool {
 	return q.From.Before(q.now.Add(-a.st.retention).Add(time.Hour))
 }
 

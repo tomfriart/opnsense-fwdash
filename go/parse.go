@@ -22,10 +22,9 @@ type FwEvent struct {
 	Dst    string  `json:"dst"`
 	Dport  int     `json:"dport,omitempty"`
 	Rule   string  `json:"rule"`
-	CC     string  `json:"cc"`            // country of the remote side
-	SrcCC  string  `json:"srcCC"`         // country of the source
-	Lat    float64 `json:"lat,omitempty"` // approximate place of the remote side (city level, not stored)
-	Lon    float64 `json:"lon,omitempty"`
+	CC     string  `json:"cc"`           // country of the remote side
+	SrcCC  string  `json:"srcCC"`        // country of the source
+	LL     *LatLon `json:"ll,omitempty"` // approximate place of the remote side (city level, not stored)
 	Digest string  `json:"-"`
 }
 
@@ -108,8 +107,7 @@ type Alert struct {
 	Iface  string  `json:"iface"`
 	Real   string  `json:"real,omitempty"` // the sender behind our own proxy, from X-Forwarded-For (see realSender)
 	Via    string  `json:"via,omitempty"`  // how that sender's traffic came in, e.g. "VPSTunnel (wg3)" (not stored)
-	Lat    float64 `json:"lat,omitempty"`  // approximate place of the remote side (not stored)
-	Lon    float64 `json:"lon,omitempty"`
+	LL     *LatLon `json:"ll,omitempty"`   // approximate place of the remote side (not stored)
 	Key    string  `json:"-"`
 }
 
@@ -631,6 +629,7 @@ type Lease struct {
 	Vendor   string `json:"vendor"`
 	Iface    string `json:"iface"`
 	Expire   int64  `json:"expire"`
+	static   bool   // no lease of DHCP: only seen in the ARP table
 }
 
 func ParseKea(b []byte) ([]Lease, error) {
@@ -740,7 +739,7 @@ func MergeArp(leases []Lease, arp []ArpEntry) ([]Lease, map[string]bool) {
 		present[e.MAC] = true
 		if !have[e.MAC] {
 			have[e.MAC] = true
-			leases = append(leases, Lease{IP: e.IP, MAC: e.MAC, Hostname: e.Hostname, Vendor: e.Vendor, Iface: e.Iface})
+			leases = append(leases, Lease{IP: e.IP, MAC: e.MAC, Hostname: e.Hostname, Vendor: e.Vendor, Iface: e.Iface, static: true})
 		}
 	}
 	return leases, present

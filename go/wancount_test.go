@@ -123,6 +123,7 @@ func TestHistoryTellsLogLimits(t *testing.T) {
 	for i := 0; i < 620; i++ {
 		st.db.Exec(`INSERT INTO fw VALUES(?,?,?,?,?,?,?,?,?,?,?)`, now.Add(-time.Duration(i)*time.Second).UnixMilli(), "block", "WAN", "in", "tcp", "203.0.113.5", 4000, "192.0.2.9", 22, "r", "NL")
 	}
+	st.rollup(now)
 	rec := httptest.NewRecorder()
 	a.handleHistory(rec, httptest.NewRequest("GET", "/api/history?range=24h", nil))
 	var out struct {

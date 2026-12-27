@@ -6,8 +6,10 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
+	"log"
 	"math"
 	"os"
 	"path/filepath"
@@ -298,14 +300,15 @@ func threatSplit(by map[string]int64) string {
 	return html.EscapeString(" (" + strings.Join(p, ", ") + ")")
 }
 
+// lonLatXY is the map's projection: Miller, cut at 169° W (see go/mapgen).
 func lonLatXY(lat, lon float64) (float64, float64) {
-	return (lon + 180) / 360 * mapW, (84 - lat) / 142 * mapH
+	miller := func(l float64) float64 { return 1.25 * math.Log(math.Tan(math.Pi/4+0.4*l*math.Pi/180)) }
+	return math.Mod(lon+169+720, 360) / 360 * mapW, (miller(84) - miller(lat)) * mapW / (2 * math.Pi)
 }
 
 type countryShape struct {
 	cc, name, d string
-	cx, cy      float64 // centre of the largest part, for the dots
-	area        float64 // size of that part
+	cx, cy      float64 // where its dot goes, inside its largest part
 }
 
 // shapeCenter is where a country's dot goes, in map units.
@@ -324,115 +327,40 @@ var (
 	shapes     []countryShape
 )
 
-const mapW, mapH = 1000, 470
+const mapW, mapH = 1000, 500
 
+// loadShapes reads the map drawn by go/mapgen: the small version, as it is in
+// every report with a map.
 func loadShapes() {
-	var topo struct {
-		Transform struct {
-			Scale     [2]float64 `json:"scale"`
-			Translate [2]float64 `json:"translate"`
-		} `json:"transform"`
-		Arcs    [][][2]float64 `json:"arcs"`
-		Objects struct {
-			Countries struct {
-				Geometries []struct {
-					ID   string          `json:"id"`
-					Type string          `json:"type"`
-					Arcs json.RawMessage `json:"arcs"`
-				} `json:"geometries"`
-			} `json:"countries"`
-		} `json:"objects"`
+	var world struct {
+		Shapes map[string]struct {
+			D    string
+			X, Y float64
+		}
 	}
 	var iso map[string][2]string
 	root := env("STATIC_DIR", "/static")
-	tb, err1 := os.ReadFile(filepath.Join(root, "geo", "countries-110m.json"))
+	wb, err1 := os.ReadFile(filepath.Join(root, "geo", "world-small.json"))
 	ib, err2 := os.ReadFile(filepath.Join(root, "geo", "iso.json"))
-	if err1 != nil || err2 != nil || json.Unmarshal(tb, &topo) != nil || json.Unmarshal(ib, &iso) != nil {
+	if err := errors.Join(err1, err2); err != nil {
+		log.Printf("map: %v", err)
 		return
 	}
-	sx, sy := topo.Transform.Scale[0], topo.Transform.Scale[1]
-	tx, ty := topo.Transform.Translate[0], topo.Transform.Translate[1]
-	arcs := make([][][2]float64, len(topo.Arcs))
-	for i, a := range topo.Arcs {
-		x, y := 0.0, 0.0
-		pts := make([][2]float64, len(a))
-		for j, p := range a {
-			x += p[0]
-			y += p[1]
-			pts[j] = [2]float64{(x*sx + tx + 180) / 360 * mapW, (84 - (y*sy + ty)) / 142 * mapH}
-		}
-		arcs[i] = pts
+	if err := errors.Join(json.Unmarshal(wb, &world), json.Unmarshal(ib, &iso)); err != nil {
+		log.Printf("map: %v", err)
+		return
 	}
-	ring := func(idx []int) [][2]float64 {
-		var out [][2]float64
-		for k, i := range idx {
-			var a [][2]float64
-			if i < 0 {
-				src := arcs[^i]
-				a = make([][2]float64, len(src))
-				for j := range src {
-					a[j] = src[len(src)-1-j]
-				}
-			} else {
-				a = arcs[i]
-			}
-			if k > 0 && len(a) > 0 {
-				a = a[1:]
-			}
-			out = append(out, a...)
-		}
-		return out
+	names := map[string]string{"": "Disputed area"}
+	for _, v := range iso {
+		names[v[0]] = v[1]
 	}
-	for _, g := range topo.Objects.Countries.Geometries {
-		if g.ID == "010" { // Antarctica
-			continue
-		}
-		v, ok := iso[g.ID]
-		if !ok {
-			continue
-		}
-		var polys [][][]int
-		if g.Type == "Polygon" {
-			var p [][]int
-			if json.Unmarshal(g.Arcs, &p) == nil {
-				polys = [][][]int{p}
-			}
-		} else if g.Type == "MultiPolygon" {
-			json.Unmarshal(g.Arcs, &polys)
-		}
-		var d strings.Builder
-		var cx, cy, bestA float64
-		for _, poly := range polys {
-			for ri, r := range poly {
-				var prev *[2]float64
-				pts := ring(r)
-				if ri == 0 && len(pts) > 0 { // the outer ring: its box, for the centre
-					x0, x1, y0, y1 := pts[0][0], pts[0][0], pts[0][1], pts[0][1]
-					for _, p := range pts {
-						x0, x1, y0, y1 = math.Min(x0, p[0]), math.Max(x1, p[0]), math.Min(y0, p[1]), math.Max(y1, p[1])
-					}
-					if a := (x1 - x0) * (y1 - y0); a > bestA && x1-x0 < 500 {
-						bestA, cx, cy = a, (x0+x1)/2, (y0+y1)/2
-					}
-				}
-				for _, p := range pts {
-					cmd := "M"
-					if prev != nil && math.Abs(p[0]-prev[0]) < 500 {
-						cmd = "L"
-					}
-					fmt.Fprintf(&d, "%s%.1f,%.1f", cmd, p[0], p[1])
-					q := p
-					prev = &q
-				}
-				d.WriteString("Z")
-			}
-		}
-		shapes = append(shapes, countryShape{cc: v[0], name: v[1], d: d.String(), cx: cx, cy: cy, area: bestA})
+	for cc, s := range world.Shapes {
+		shapes = append(shapes, countryShape{cc: cc, name: names[cc], d: s.D, cx: s.X, cy: s.Y})
 	}
-	shapes = mergeShapes(shapes)
+	sort.Slice(shapes, func(i, j int) bool { return shapes[i].cc < shapes[j].cc })
 }
 
-// mapSVG colours countries by value (log scale) and hatches blocked ones.
+// mapSVG colours countries by value (log scale) and marks the blocked ones.
 func (a *App) mapSVG(m *GeoMap) string {
 	shapesOnce.Do(loadShapes)
 	if len(shapes) == 0 {
@@ -447,10 +375,13 @@ func (a *App) mapSVG(m *GeoMap) string {
 		blocked[cc] = true
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, `<svg class="rmap" viewBox="0 0 %d %d" role="img"><defs><pattern id="rhatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.2" height="6" fill="#f43f5e"/></pattern></defs>`, mapW, mapH)
+	fmt.Fprintf(&b, `<svg class="rmap" viewBox="0 0 %d %d" role="img"><defs><pattern id="rhatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width=".9" height="6" fill="#9f1239" fill-opacity=".3"/></pattern><pattern id="rbold" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="2.6" height="6" fill="#fff" fill-opacity=".8"/></pattern></defs>`, mapW, mapH)
 	for _, s := range shapes {
 		v := m.Values[s.cc]
 		fill, op := "#94a3b8", 0.18
+		if blocked[s.cc] { // a pale tint, with thin lines for a print without colour
+			fill, op = "#e11d48", 0.13
+		}
 		if v > 0 && maxV > 0 {
 			fill = "#38bdf8"
 			op = 0.25 + 0.75*math.Log1p(v)/math.Log1p(maxV)
@@ -469,7 +400,11 @@ func (a *App) mapSVG(m *GeoMap) string {
 		}
 		fmt.Fprintf(&b, `<path data-cc="%s" d="%s" fill="%s" fill-opacity="%.2f" stroke="#0f172a" stroke-opacity=".35" stroke-width=".4"><title>%s</title></path>`, s.cc, s.d, fill, op, html.EscapeString(title))
 		if blocked[s.cc] {
-			fmt.Fprintf(&b, `<path d="%s" fill="url(#rhatch)" opacity=".3" pointer-events="none"/>`, s.d)
+			stripes := "rhatch"
+			if v > 0 && maxV > 0 { // thin lines are lost in the colour of the traffic
+				stripes = "rbold"
+			}
+			fmt.Fprintf(&b, `<path d="%s" fill="url(#%s)" pointer-events="none"/>`, s.d, stripes)
 		}
 	}
 	// countries with threats: outlined in the colour of the worst
@@ -516,30 +451,4 @@ func (a *App) mapSVG(m *GeoMap) string {
 	}
 	b.WriteString(`</svg>`)
 	return b.String()
-}
-
-// mergeShapes makes one shape per country: Australia, for one, also comes
-// as its island territories. The centre is that of the largest part, so a
-// country's dot does not land on a small island.
-func mergeShapes(in []countryShape) []countryShape {
-	at := map[string]int{}
-	var out []countryShape
-	for _, s := range in {
-		i, ok := at[s.cc]
-		if !ok {
-			at[s.cc] = len(out)
-			out = append(out, s)
-			continue
-		}
-		o := &out[i]
-		o.d += s.d
-		if s.area > o.area {
-			o.cx, o.cy, o.area = s.cx, s.cy, s.area
-			if s.name != "" {
-				o.name = s.name
-			}
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].cc < out[j].cc })
-	return out
 }

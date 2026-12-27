@@ -161,9 +161,18 @@ var firmwareWait = 5 * time.Second
 // updated (pollFirmware kicks it), so the security audit follows the update.
 func (a *App) firmwareLoop(ctx context.Context) {
 	a.loadAudit()
+	fails, worked := 0, false
 	for {
-		if err := a.checkFirmware(ctx); err != nil && ctx.Err() == nil {
-			log.Printf("firmware check: %v", err)
+		wait := time.Hour
+		if err := a.checkFirmware(ctx); err == nil {
+			worked = true
+		} else {
+			if ctx.Err() == nil {
+				log.Printf("firmware check: %v", err)
+			}
+			if fails++; !worked {
+				wait = retryWait(fails, wait)
+			}
 		}
 		select { // a kick sent during this round was for this round
 		case <-a.fwKick:
@@ -172,7 +181,7 @@ func (a *App) firmwareLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Hour):
+		case <-time.After(wait):
 		case <-a.fwKick:
 		}
 	}

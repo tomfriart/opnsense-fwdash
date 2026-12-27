@@ -14,7 +14,7 @@ import (
 func TestParseQueryPresetsAndCustom(t *testing.T) {
 	now := time.Date(2026, 12, 12, 15, 30, 0, 0, time.Local)
 	q, err := parseQuery(url.Values{"range": {"24h"}}, now)
-	if err != nil || !q.To.Equal(now) || !q.From.Equal(now.Add(-24*time.Hour)) || q.Range != "24h" {
+	if err != nil || !q.To.Equal(now) || !q.From.Equal(now.Truncate(time.Hour).Add(-24*time.Hour)) || q.Range != "24h" {
 		t.Fatalf("24h: %+v %v", q, err)
 	}
 	q, _ = parseQuery(url.Values{}, now)

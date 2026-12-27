@@ -57,6 +57,17 @@ func (a *App) ifaceKeyOf(ip string) string {
 	return ""
 }
 
+// ifaceNameOf is the interface an address is on, by the name it has in OPNsense.
+func (a *App) ifaceNameOf(ip string) string {
+	k := a.ifaceKeyOf(ip)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if n := a.ifkeys[k]; n != "" {
+		return n
+	}
+	return k
+}
+
 // snatMode reads the outbound NAT mode: automatic, hybrid, advanced or disabled.
 func (a *App) snatMode(ctx context.Context) (string, error) {
 	var r struct {
@@ -574,7 +585,7 @@ func (a *App) handleSinkSetup(w http.ResponseWriter, r *http.Request) {
 	}
 	ip := ipq.String()
 	writeJSON(w, map[string]any{"snatMode": mode, "snatOK": mode == "hybrid" || mode == "advanced", "returnPath": hasReturn,
-		"alias": sinkAliasName(ip), "deviceIf": a.ifaceKeyOf(ip), "sinkIf": a.ifaceKeyOf(a.sink.IP), "sink": fmt.Sprintf("%s:%d", a.sink.IP, a.sink.Port)})
+		"alias": sinkAliasName(ip), "deviceIf": a.ifaceNameOf(ip), "sinkIf": a.ifaceNameOf(a.sink.IP), "sink": fmt.Sprintf("%s:%d", a.sink.IP, a.sink.Port)})
 }
 
 // sinkApplyLearned puts newly learned addresses in the devices' aliases and

@@ -1,0 +1,11 @@
+.env
+docker-compose.yml
+data/
+ssl/
+*.pfx
+*.db
+*.db-*
+docs/
+.git
+go/fwdash
+go/fwdash.exe

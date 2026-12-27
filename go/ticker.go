@@ -22,11 +22,13 @@ type KPI struct {
 	WanOut    int64           `json:"wanOut"`
 	BlockAvg  int64           `json:"blockAvg"`
 	Streams   map[string]bool `json:"streams"`
+	APIWhy    string          `json:"apiWhy,omitempty"`   // why the OPNsense API does not answer
+	APISince  int64           `json:"apiSince,omitempty"` // since when (ms)
 }
 
 func (a *App) kpi() KPI {
 	b, p := a.perMinute()
-	k := KPI{BlocksMin: b, PassesMin: p, BlockAvg: int64(a.blockAvg)}
+	k := KPI{BlocksMin: b, PassesMin: p, BlockAvg: int64(a.blockAvg), APIWhy: a.apiWhy, APISince: a.apiSince}
 	if c := a.threats1h; c != nil {
 		k.High1h, k.Low1h, k.Threats1h = c["High"], c["Low"], c["High"]+c["Med"]
 	}
@@ -70,6 +72,9 @@ func (a *App) ticker(ctx context.Context) {
 			}
 			a.mu.Unlock()
 			a.hub.Send("kpi", k)
+			if c, ok := a.addCount(time.Now()); ok {
+				a.hub.Send("counts", c)
+			}
 			a.minuteRollup()
 		}
 	}
@@ -171,6 +176,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		"fw":         append([]FwEvent(nil), a.fw...),
 		"alerts":     append([]Alert(nil), a.alerts...),
 		"kpi":        a.kpi(),
+		"counts":     a.counts,
 		"traffic":    traffic,
 		"talkers":    a.talkers,
 		"clientSer":  a.clientSer,

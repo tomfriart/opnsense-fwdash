@@ -101,10 +101,10 @@ func (a *App) peerServices(ctx context.Context, client, remote string) []string 
 
 // describeNewPeer builds the notification text for a device that talked to
 // a country for the first time through the server p.
-func (a *App) describeNewPeer(t Talker, name string, p Peer) string {
+func (a *App) describeNewPeer(t Talker, name string, p Peer, wait time.Duration) string {
 	// names are looked up in the background: give them a moment
-	for i := 0; i < 3 && p.Domain == "" && p.Host == ""; i++ {
-		time.Sleep(2 * time.Second)
+	for i := 0; i < 3 && p.Domain == "" && p.Host == "" && wait > 0; i++ {
+		time.Sleep(wait)
 		p.Domain = a.domains.lookup(t.IP, p.Addr)
 		if p.Domain == "" {
 			p.Host = a.hosts.get(p.Addr)

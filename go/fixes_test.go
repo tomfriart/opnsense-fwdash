@@ -14,6 +14,7 @@ func TestSnapshotWhileMapsChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { st.Close() })
 	a := NewApp(&OPN{}, NewGeo(t.TempDir()), st, NewHub())
 	a.loadMore()
 	var wg sync.WaitGroup
@@ -49,6 +50,7 @@ func TestFireOncePerKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { st.Close() })
 	n := NewNotifier(st, NewHub())
 	cfg := n.Settings()
 	cfg.QuietOff = true

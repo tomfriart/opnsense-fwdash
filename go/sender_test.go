@@ -32,8 +32,8 @@ func TestListsCarryRealSenderAndWay(t *testing.T) {
 	if len(list) != 2 || list[0].Real != "203.0.113.9" || list[0].Via != "VPSTunnel (wg3)" || list[1].Via != "" {
 		t.Fatalf("threat list: %+v", list)
 	}
-	pins := a.highAlerts(httptest.NewRequest("GET", "/api/alerts/high", nil))
-	if len(pins) != 1 || pins[0].Real != "203.0.113.9" || pins[0].Via != "VPSTunnel (wg3)" {
+	pins := a.highAlerts(t.Context())
+	if len(pins) != 1 || pins[0].Src != "203.0.113.9" || pins[0].Via != "VPSTunnel (wg3)" {
 		t.Fatalf("pinned: %+v", pins)
 	}
 }

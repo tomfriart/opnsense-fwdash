@@ -275,3 +275,13 @@ func (a *App) newBehaviourList(ip string) []map[string]any {
 	}
 	return out
 }
+
+// behaviourSince tells when fwdash started watching a device's habits (0: not yet).
+func (a *App) behaviourSince(ip string) int64 {
+	if a.beh == nil {
+		return 0
+	}
+	a.beh.mu.Lock()
+	defer a.beh.mu.Unlock()
+	return a.beh.seen[ip]["start:"]
+}

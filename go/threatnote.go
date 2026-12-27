@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -18,6 +19,7 @@ import (
 type ifNet struct {
 	name, device string
 	net          *net.IPNet
+	ip           string // the firewall's own address there
 }
 
 // whereFrom describes an address: "VPSTunnel (WireGuard wg3)", "nas1 on LAN",
@@ -119,31 +121,6 @@ func (a *App) trustedProxy(src string) bool {
 	return ok && tunnel
 }
 
-// parseNets reads a list of addresses and networks ("10.99.0.2, 192.168.1.0/24").
-func parseNets(s string) ([]*net.IPNet, error) {
-	var out []*net.IPNet
-	for _, f := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' }) {
-		if !strings.Contains(f, "/") {
-			ip := net.ParseIP(f)
-			if ip == nil {
-				return nil, fmt.Errorf("%q is not an address or network", f)
-			}
-			bits := 128
-			if ip.To4() != nil {
-				ip, bits = ip.To4(), 32
-			}
-			out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(bits, bits)})
-			continue
-		}
-		_, n, err := net.ParseCIDR(f)
-		if err != nil {
-			return nil, fmt.Errorf("%q is not an address or network", f)
-		}
-		out = append(out, n)
-	}
-	return out, nil
-}
-
 // proxyVia names how a real sender's traffic came in, from the proxy's
 // address: its tunnel ("VPSTunnel (wg3)"), else the proxy's name or address.
 func (a *App) proxyVia(proxy string) string {
@@ -171,19 +148,52 @@ func (a *App) addVia(list []Alert) {
 
 var cveRe = regexp.MustCompile(`CVE-\d{4}-\d{4,}`)
 
+// blockedActions is what Suricata logs when it stopped the traffic; "allowed" only
+// logged it.
+const blockedActions = `'blocked','drop','dropped'`
+
+func threatBlocked(action string) bool {
+	return action != "" && strings.Contains(blockedActions, "'"+strings.ToLower(action)+"'")
+}
+
+// portIn says whether port is in the port field of a port forward: "443", "8000-8010",
+// "8000:8010" or empty (any).
+func portIn(spec string, port int) bool {
+	spec = strings.TrimSpace(strings.ReplaceAll(spec, ":", "-"))
+	if spec == "" {
+		return true
+	}
+	lo, hi, rng := strings.Cut(spec, "-")
+	if !rng {
+		hi = lo
+	}
+	from, err1 := strconv.Atoi(strings.TrimSpace(lo))
+	to, err2 := strconv.Atoi(strings.TrimSpace(hi))
+	return err1 == nil && err2 == nil && port >= from && port <= to
+}
+
 func (a *App) describeThreat(al Alert) (title, body string) {
 	action := "not blocked"
-	switch strings.ToLower(al.Action) {
-	case "blocked", "drop", "dropped":
+	if threatBlocked(al.Action) {
 		action = "blocked"
 	}
-	target := al.Dst
+	target, full, fwd := al.Dst, al.Dst, ""
 	a.mu.RLock()
 	if n := a.nameOf(al.Dst); n != "" {
-		target = n
+		target, full = n, n+" ("+al.Dst+")"
+	}
+	for _, e := range a.more.Exposure {
+		if e.Kind == "forward" && e.Enabled && e.Target == al.Dst && (portIn(e.TPort, al.Dport) && e.TPort != "" || e.TPort == "" && portIn(e.Port, al.Dport)) {
+			fwd = fmt.Sprintf("Port forward %s · %s %s → %s", e.Desc, e.Iface, strings.TrimSpace(e.Proto+" "+e.Port), al.Dst)
+			if e.TPort != "" {
+				fwd += ":" + e.TPort
+			}
+			break
+		}
 	}
 	a.mu.RUnlock()
-	title = fmt.Sprintf("Threat → %s %s · %s", target, service(al.Proto, fmt.Sprint(al.Dport)), action)
+	svc := service(al.Proto, fmt.Sprint(al.Dport))
+	title = fmt.Sprintf("Threat → %s %s · %s", target, svc, action)
 
 	lines := []string{al.Sig}
 	from, tunnel := a.whereFrom(al.Src)
@@ -201,7 +211,10 @@ func (a *App) describeThreat(al Alert) (title, body string) {
 	case tunnel:
 		from += ", real sender hidden"
 	}
-	lines = append(lines, "From "+from)
+	lines = append(lines, "From "+from, "To "+full+" · "+svc)
+	if fwd != "" {
+		lines = append(lines, fwd)
+	}
 	var n int64
 	a.st.db.QueryRow(`SELECT COUNT(*) FROM alerts WHERE `+col+`=? AND ts>=?`, who, time.Now().Add(-time.Hour).UnixMilli()).Scan(&n)
 	if n > 1 {

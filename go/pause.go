@@ -9,11 +9,14 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
 
 const pauseAlias, lanNetsAlias, pauseRuleDesc = "fwdash_paused", "fwdash_lan_nets", "fwdash: paused devices (no internet)"
+
+var errNoPause = fmt.Errorf("alias %s does not exist yet: set up pausing first", pauseAlias)
 
 type pauseSetup struct {
 	Ready     bool     `json:"ready"`
@@ -22,6 +25,7 @@ type pauseSetup struct {
 	Rule      bool     `json:"rule"`
 	Ifaces    []string `json:"ifaces"` // interface ids, e.g. lan, opt2
 	IfNames   []string `json:"ifNames"`
+	Covers    []string `json:"covers"` // interface ids the rule has now
 }
 
 // pauseStatus checks what exists in OPNsense and which interfaces the rule should cover.
@@ -49,6 +53,9 @@ func (a *App) pauseStatus(ctx context.Context) (pauseSetup, error) {
 		}
 		if d, _ := x["description"].(string); d == pauseRuleDesc {
 			ps.Rule = true
+			if fmt.Sprint(x["enabled"]) != "0" {
+				ps.Covers = append(ps.Covers, strings.Split(id, ",")...)
+			}
 		}
 	}
 	a.mu.RLock()
@@ -148,23 +155,38 @@ func (a *App) handlePauseSetup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, ps)
 }
 
-// setPaused rewrites the alias from a.more.Paused.
+// syncPauseAlias rewrites the alias: devices paused by hand or by a schedule, and new ones that wait. Caller holds aliasMu.
 func (a *App) syncPauseAlias(ctx context.Context) error {
 	uuid, err := a.aliasUUID(ctx, pauseAlias)
 	if err != nil {
 		return err
 	}
 	if uuid == "" {
-		return fmt.Errorf("alias %s does not exist yet: set up pausing first", pauseAlias)
+		return errNoPause
 	}
+	sched := a.scheduledNow(time.Now()) // SchedOn is empty until the schedules ran for the first time
 	a.mu.RLock()
 	var ips []string
+	for ip := range sched {
+		if _, on := a.more.SchedOn[ip]; !on && !slices.Contains(ips, ip) {
+			ips = append(ips, ip)
+		}
+	}
 	for ip := range a.more.Paused {
-		ips = append(ips, ip)
+		if !slices.Contains(ips, ip) {
+			ips = append(ips, ip)
+		}
 	}
 	for ip := range a.more.SchedOn { // paused by a schedule right now
 		if _, dup := a.more.Paused[ip]; !dup {
 			ips = append(ips, ip)
+		}
+	}
+	for _, h := range a.more.Held { // new devices that wait for approval
+		for _, ip := range h.IPs {
+			if !slices.Contains(ips, ip) {
+				ips = append(ips, ip)
+			}
 		}
 	}
 	b, _ := json.Marshal(a.more.Paused)
@@ -196,37 +218,51 @@ func (a *App) handlePause(w http.ResponseWriter, r *http.Request) {
 		jsonErr(w, 400, "give a LAN IP and 0-10080 minutes")
 		return
 	}
-	ipS := ip.String()
-	a.mu.RLock()
-	_, self := a.fwIPs[ipS]
-	a.mu.RUnlock()
-	if self {
+	if a.isFirewall(ip) {
 		jsonErr(w, 400, "that is the firewall itself")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	if err := a.pauseDevice(ctx, ip, req.Minutes, req.Resume); err != nil {
+		jsonErr(w, 502, err.Error())
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func (a *App) isFirewall(ip net.IP) bool {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.fwIPs[ip.String()]
+}
+
+// pauseDevice pauses the internet of a device (0 minutes: until resumed) or resumes it.
+func (a *App) pauseDevice(ctx context.Context, ip net.IP, minutes int, resume bool) error {
+	if !isPrivate(ip) || a.isFirewall(ip) {
+		return fmt.Errorf("only a device on your own network can be paused")
+	}
+	ipS := ip.String()
 	aliasMu.Lock()
 	defer aliasMu.Unlock()
 	a.mu.Lock()
-	if req.Resume {
+	if resume {
 		delete(a.more.Paused, ipS)
-	} else if req.Minutes == 0 {
+	} else if minutes == 0 {
 		a.more.Paused[ipS] = 0
 	} else {
-		a.more.Paused[ipS] = time.Now().Add(time.Duration(req.Minutes) * time.Minute).UnixMilli()
+		a.more.Paused[ipS] = time.Now().Add(time.Duration(minutes) * time.Minute).UnixMilli()
 	}
 	a.mu.Unlock()
 	if err := a.syncPauseAlias(ctx); err != nil {
 		a.loadPausedFromStore() // roll back the in-memory change
-		jsonErr(w, 502, err.Error())
-		return
+		return err
 	}
-	if !req.Resume { // drop open connections so the pause takes effect immediately
+	if !resume { // drop open connections so the pause takes effect immediately
 		a.opn.Post(ctx, "/api/diagnostics/firewall/kill_states", map[string]string{"filter": ipS}, nil)
 	}
-	log.Printf("pause: %s %s", map[bool]string{true: "resumed", false: "paused"}[req.Resume], ipS)
-	writeJSON(w, map[string]any{"ok": true})
+	log.Printf("pause: %s %s", map[bool]string{true: "resumed", false: "paused"}[resume], ipS)
+	return nil
 }
 
 func (a *App) loadPausedFromStore() {

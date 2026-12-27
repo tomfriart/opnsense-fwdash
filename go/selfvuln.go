@@ -37,6 +37,7 @@ const (
 	osvAPI         = "https://api.osv.dev/v1"
 	selfCheckEvery = 24 * time.Hour
 	selfRetry      = time.Hour
+	selfMaxShown   = 10 // advisories listed in a notification
 )
 
 // SelfVuln is a known vulnerability in a package of fwdash itself.
@@ -525,7 +526,7 @@ func (a *App) setSelfAudit(au SelfAudit) {
 	}
 	title := fmt.Sprintf("fwdash: %d new known vulnerabilit%s in fwdash itself", len(fresh), map[bool]string{true: "y", false: "ies"}[len(fresh) == 1])
 	text := selfVulnText(fresh)
-	a.notif.Fire("vulnerable", "selfvuln:"+text, title, text, false)
+	a.notif.Fire("self_vuln", "selfvuln:"+text, title, text, false)
 }
 
 // selfPkgName is how a package is shown: the standard library as "Go".
@@ -539,8 +540,8 @@ func selfPkgName(p string) string {
 func selfVulnText(list []SelfVuln) string {
 	var b strings.Builder
 	for i, v := range list {
-		if i == auditMaxPkgs {
-			fmt.Fprintf(&b, "… and %d more (see the OPNsense panel in fwdash)\n", len(list)-auditMaxPkgs)
+		if i == selfMaxShown {
+			fmt.Fprintf(&b, "… and %d more (see the advisories panel in fwdash)\n", len(list)-selfMaxShown)
 			break
 		}
 		fmt.Fprintf(&b, "• %s %s: %s", selfPkgName(v.Pkg), v.Version, v.Title)
@@ -552,7 +553,7 @@ func selfVulnText(list []SelfVuln) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Update fwdash to a newer image when one is out (docker compose pull).")
+	b.WriteString("Rebuild fwdash to get the fixes: docker compose build --pull, then docker compose up -d.")
 	return b.String()
 }
 

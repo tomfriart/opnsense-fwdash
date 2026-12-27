@@ -13,3 +13,7 @@ go/fwdash
 .DS_Store
 # private development notes (deployment details)
 CLAUDE.md
+# certificates
+ssl/
+*.pfx
+go/fwdash.exe

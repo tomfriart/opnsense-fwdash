@@ -8,18 +8,23 @@ import (
 	"strconv"
 )
 
+// hiddenSecret is what the browser gets instead of an address or token, and sends back
+// when it was not changed.
+const hiddenSecret = "••••••"
+
+// secrets are the fields that let anyone who has them post to the channel.
+func (c *NotifySettings) secrets() []*string {
+	return []*string{&c.TeamsURL, &c.NtfyURL, &c.NtfyToken, &c.TgToken, &c.DiscordURL}
+}
+
 func (a *App) handleNotify(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case "GET":
 		cfg := a.notif.Settings()
-		if cfg.TgToken != "" {
-			cfg.TgToken = "••••••" // never send the token back to the browser
-		}
-		if cfg.DiscordURL != "" {
-			cfg.DiscordURL = "••••••"
-		}
-		if cfg.NtfyURL != "" {
-			cfg.NtfyURL = "••••••" // the topic name is what protects it
+		for _, s := range cfg.secrets() {
+			if *s != "" {
+				*s = hiddenSecret
+			}
 		}
 		writeJSON(w, map[string]any{"settings": cfg, "titles": ruleTitles, "recent": a.st.Notifications(0, 30), "total": a.st.CountNotifications()})
 	case "POST":
@@ -28,14 +33,16 @@ func (a *App) handleNotify(w http.ResponseWriter, r *http.Request) {
 			jsonErr(w, 400, "bad request")
 			return
 		}
-		if cfg.TgToken == "••••••" {
-			cfg.TgToken = a.notif.Settings().TgToken
+		old := a.notif.Settings()
+		// whoever opens the page can change the address: that must not send the saved token elsewhere
+		if cfg.NtfyToken == hiddenSecret && cfg.NtfyURL != hiddenSecret && cfg.NtfyURL != "" && !sameServer(cfg.NtfyURL, old.NtfyURL) {
+			jsonErr(w, 400, "the ntfy address is on another server: fill in the token for that server, or clear it")
+			return
 		}
-		if cfg.DiscordURL == "••••••" {
-			cfg.DiscordURL = a.notif.Settings().DiscordURL
-		}
-		if cfg.NtfyURL == "••••••" {
-			cfg.NtfyURL = a.notif.Settings().NtfyURL
+		for i, s := range cfg.secrets() {
+			if *s == hiddenSecret {
+				*s = *old.secrets()[i]
+			}
 		}
 		if err := a.notif.Save(cfg); err != nil {
 			jsonErr(w, 400, err.Error())

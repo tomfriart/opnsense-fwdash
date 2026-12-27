@@ -47,9 +47,7 @@ func (a *App) pollAlerts(ctx context.Context) error {
 			al.Via = a.proxyVia(al.Src)
 		}
 		al.CC = a.geo.Lookup(remote).CC
-		if l, ok := a.geo.Locate(remote); ok {
-			al.Lat, al.Lon = l.Lat, l.Lon
-		}
+		al.LL = a.geo.latLon(remote)
 		if a.st.AddAlert(al) {
 			fresh = append(fresh, al)
 		}
@@ -69,7 +67,11 @@ func (a *App) pollAlerts(ctx context.Context) error {
 		for _, al := range fresh {
 			if al.Sev == "High" && !a.isMuted(al.SID) && time.Since(time.UnixMilli(al.TS)) < 10*time.Minute {
 				title, body := a.describeThreat(al)
-				a.notif.Fire("threat_high", "threat:"+al.Src, title, body, true)
+				var acts []Act
+				if al.Real == "" { // behind a proxy of ours, blocking the sender here does not stop it
+					acts = a.blockButton(ctx, al.Src)
+				}
+				a.notif.Fire("threat_high", "threat:"+al.Src, title, body, true, acts...)
 			}
 		}
 	}

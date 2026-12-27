@@ -75,7 +75,7 @@ func OpenStore(path string, retention time.Duration) (*Store, error) {
 	if _, err := db.Exec(`CREATE INDEX IF NOT EXISTS alerts_real ON alerts(real_src, ts)`); err != nil {
 		return nil, err
 	}
-	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema); err != nil {
+	if _, err := db.Exec(longSchema + dnsSchema + behaviourSchema + highSchema + snapSchema + outboxSchema + actsSchema + reputationSchema); err != nil {
 		return nil, err
 	}
 	// per device and minute, the part that went to the internet (older rows: NULL)
@@ -154,7 +154,8 @@ func (s *Store) purge() {
 	cut := time.Now().Add(-s.retention).UnixMilli()
 	s.purgeLong()
 	s.purgeHidden()
-	for _, t := range []string{"fw", "alerts", "traffic", "clients", "countries", "peers", "gw"} {
+	s.purgeAlerts(time.Now(), oldAlerts)
+	for _, t := range []string{"fw", "traffic", "clients", "countries", "peers", "gw"} {
 		if _, err := s.db.Exec(`DELETE FROM `+t+` WHERE ts < ?`, cut); err != nil {
 			log.Printf("store purge %s: %v", t, err)
 		}
@@ -164,6 +165,26 @@ func (s *Store) purge() {
 	keep := time.Duration(s.notifKeep.Load()) * 24 * time.Hour
 	if _, err := s.db.Exec(`DELETE FROM notifications WHERE ts < ?`, time.Now().Add(-keep).UnixMilli()); err != nil {
 		log.Printf("store purge notifications: %v", err)
+	}
+}
+
+// oldAlerts is how many high, and as many medium, alerts are kept past the log.
+const oldAlerts = 20000
+
+// purgeAlerts deletes low alerts with the log. High and medium ones are few and
+// are what you look back for: they stay as long as the totals per hour, but past
+// the log only the newest keep of each, so an attack can't fill the disk.
+func (s *Store) purgeAlerts(now time.Time, keep int) {
+	cut := now.Add(-s.retention).UnixMilli()
+	del := func(where string, args ...any) {
+		if _, err := s.db.Exec(`DELETE FROM alerts WHERE `+where, args...); err != nil {
+			log.Printf("store purge alerts: %v", err)
+		}
+	}
+	del(`ts < ? AND sev NOT IN ('High','Med')`, cut)
+	del(`ts < ?`, now.Add(-longKeep).UnixMilli())
+	for _, sev := range []string{"High", "Med"} {
+		del(`sev = ? AND ts < (SELECT ts FROM alerts WHERE sev = ? AND ts < ? ORDER BY ts DESC LIMIT 1 OFFSET ?)`, sev, sev, cut, keep-1)
 	}
 }
 
@@ -238,7 +259,9 @@ type Device struct {
 // On the very first run nothing is reported as new.
 func (s *Store) UpsertDevices(leases []Lease, now int64) (fresh []Lease) {
 	var count int
-	s.db.QueryRow(`SELECT COUNT(*) FROM devices`).Scan(&count)
+	if s.db.QueryRow(`SELECT COUNT(*) FROM devices`).Scan(&count) != nil {
+		return nil // the next look stores them
+	}
 	seed := count == 0
 	first := now
 	if seed {
@@ -258,19 +281,22 @@ func (s *Store) UpsertDevices(leases []Lease, now int64) (fresh []Lease) {
 	return fresh
 }
 
-func (s *Store) Devices() map[string]Device {
+// Devices gives all known devices, or an error: half a list would make known ones look new.
+func (s *Store) Devices() (map[string]Device, error) {
 	out := map[string]Device{}
 	rows, err := s.db.Query(`SELECT mac, ip, hostname, vendor, iface, first_seen, last_seen FROM devices`)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var d Device
-		rows.Scan(&d.MAC, &d.IP, &d.Name, &d.Vendor, &d.Iface, &d.FirstSeen, &d.LastSeen)
+		if err := rows.Scan(&d.MAC, &d.IP, &d.Name, &d.Vendor, &d.Iface, &d.FirstSeen, &d.LastSeen); err != nil {
+			return nil, err
+		}
 		out[d.MAC] = d
 	}
-	return out
+	return out, rows.Err()
 }
 
 // ---------- notifications ----------
@@ -321,14 +347,18 @@ func (s *Store) CountNotifications() (n int64) {
 	return
 }
 
-// DeleteNotifications removes one (id > 0) or all (id == 0) notifications.
+// DeleteNotifications removes one (id > 0) or all (id == 0) notifications. What still
+// waits to be sent goes too.
 func (s *Store) DeleteNotifications(id int64) error {
-	if id > 0 {
-		_, err := s.db.Exec(`DELETE FROM notifications WHERE rowid=?`, id)
+	return s.inTx(func(tx *sql.Tx) error {
+		for _, t := range []string{"outbox", "outbox_acts"} {
+			if _, err := tx.Exec(`DELETE FROM `+t+` WHERE ?1=0 OR notif=?1`, id); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(`DELETE FROM notifications WHERE ?1=0 OR rowid=?1`, id)
 		return err
-	}
-	_, err := s.db.Exec(`DELETE FROM notifications`)
-	return err
+	})
 }
 
 // RecentFw and RecentAlerts refill the live view after a restart.
@@ -409,6 +439,9 @@ func addColumn(db *sql.DB, table, col, typ string) error {
 	_, err = db.Exec("ALTER TABLE " + table + " ADD COLUMN " + col + " " + typ)
 	return err
 }
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
 
 // keepDays is how many days the full log is kept (RETENTION_DAYS).
 func (s *Store) keepDays() int { return int(s.retention.Hours() / 24) }

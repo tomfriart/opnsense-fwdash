@@ -187,8 +187,8 @@ func TestMutedHighAlertsDoNotPushOutOthers(t *testing.T) {
 		now-8*3600000, "real", 9002, "real one", "High", "", "TCP", "203.0.113.7", 1, "10.0.0.2", 80, "NL", "allowed", "wan")
 	tx.Commit()
 	a.SetMuted(9001, "noisy", true)
-	got := a.highAlerts(httptest.NewRequest("GET", "/api/alerts/high", nil))
-	if len(got) != 1 || got[0].SID != 9002 {
+	got := a.highAlerts(t.Context())
+	if len(got) != 1 || got[0].Src != "203.0.113.7" {
 		t.Fatalf("want only the real alert, got %d", len(got))
 	}
 }

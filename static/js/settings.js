@@ -1,0 +1,301 @@
+// The settings, a page of its own: where notifications go, what they tell, quiet
+// hours, own alert rules, watched and new devices, muted signatures and AbuseIPDB.
+import { h, ago, plural, cap, icon, state, tag, note, empty, check, link, btn, callout } from './dom.js';
+import { S, api, post, live, changed } from './state.js';
+import { sheet, message, sure } from './sheet.js';
+import { pauseReady } from './actions.js';
+import { heldList, waiting } from './held.js';
+
+// what each notification is, in a few words; urgent ones are also sent in quiet hours
+const TEXT = {
+  threat_high: ['High-severity threat', 'From Suricata, with the sender and what it was after', true],
+  crowdsec_ban: ['CrowdSec bans an address'],
+  zenarmor_threat: ['Zenarmor finds malware or phishing', 'Not for parked or new domains', true],
+  zenarmor_down: ['Zenarmor stops filtering', 'It is stopped or bypassed', true],
+  login_failed: ['A login to OPNsense fails'], login_success: ['Someone logs in to OPNsense'],
+  block_spike: ['Far more blocked connections than usual'],
+  dns_bypass: ['A device skips your DNS', 'It asks a DNS server on the internet itself, or uses encrypted DNS'],
+  vulnerable: ['OPNsense has a new known vulnerability', 'In one of its packages, checked every 6 hours'],
+  wan_down: ['Trouble with an internet link', 'It goes down, loses over 5% of its packets, or is back', true],
+  conn_lost: ['fwdash loses OPNsense or AdGuard', 'No answer for 5 minutes, or fwdash itself was not running', true],
+  wg_offline: ['A WireGuard peer goes offline', 'Click the bell of a peer in the WireGuard tile to leave it out'],
+  new_device: ['A new device joins the network'],
+  quarantine: ['A new device waits for your approval', 'Only when you hold back new devices, see New devices', true],
+  new_country: ['A device talks to a new country', 'One it never contacted before'],
+  new_behaviour: ['A device does something new', 'A network or service it never used, after 3 days of learning. For the same devices as the new country'],
+  client_bw: ['A device uses a lot of bandwidth'],
+  data_limit: ['A device reaches its data limit', 'At 80% and at 100%. You set the limit in the details of the device'],
+  dhcp_pool: ['A DHCP pool is almost full', 'From 90%'],
+  config_change: ['The configuration changes'],
+  config_drift: ['An important setting changes', 'Firewall rules, port forwards, aliases, intrusion detection, users, admin access or WireGuard', true],
+  service_down: ['A service stops', '', true],
+  firmware_update: ['An OPNsense update is available', '', true],
+  self_vuln: ['fwdash itself has a known vulnerability', 'Checked once a day'],
+  cert_expiry: ['A certificate runs out', 'Of OPNsense or of fwdash itself, also when renewing it failed'],
+  weekly_summary: ['A summary of the week'],
+  custom_rule: ['Notify me when one of my rules matches'],
+  device_watch: ['Notify me when a watched device goes offline or comes back'],
+};
+const GROUPS = [
+  ['Security', ['threat_high', 'crowdsec_ban', 'zenarmor_threat', 'zenarmor_down', 'login_failed', 'login_success', 'block_spike', 'dns_bypass', 'vulnerable']],
+  ['Connection', ['wan_down', 'conn_lost', 'wg_offline']],
+  ['Devices', ['new_device', 'quarantine', 'new_country', 'new_behaviour', 'client_bw', 'data_limit', 'dhcp_pool']],
+  ['OPNsense', ['config_change', 'config_drift', 'service_down', 'firmware_update', 'cert_expiry']],
+  ['fwdash', ['self_vuln', 'weekly_summary']],
+];
+const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation' };
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+let P = null, pushed = false; // the open page; pushed: the back button leads to the page behind it
+const HASH = '#settings', here = () => location.hash.startsWith(HASH);
+const setHash = (tab, push) => history[push ? 'pushState' : 'replaceState']({ settings: true }, '', location.pathname + location.search + HASH + (tab ? '=' + tab : ''));
+
+export function openSettings(tab = '', fromHash = false) {
+  if (P) { if (TABS[tab]) P.go(tab); return; }
+  const me = P = { go() {}, dirty: () => false, ask() {} };
+  me.win = sheet('full settings', 'Settings', {
+    leave: () => { if (!me.dirty()) return true; me.ask(); return false; },
+    onclose: () => { P = null; if (here()) { if (pushed) history.back(); else history.replaceState(null, '', location.pathname + location.search); } pushed = false; },
+  });
+  if (!fromHash) { setHash(tab, true); pushed = true; }
+  load(me, tab);
+}
+async function load(me, tab) {
+  me.win.body.replaceChildren(empty('Loading…'));
+  let kids;
+  try { kids = page(me, ...await Promise.all([api('/api/notify'), api('/api/rules/custom')]), tab); } catch (e) { me.dirty = () => false; kids = [callout('bad', 'The settings could not be loaded', e.message)]; }
+  if (P === me) { me.win.body.replaceChildren(...kids); me.win.body.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
+}
+addEventListener('popstate', () => {
+  if (here()) openSettings(location.hash.slice(HASH.length + 1), true);
+  else if (P?.dirty()) { setHash('', true); P.ask(); } else if (P) { pushed = false; P.win.close(); }
+});
+addEventListener('beforeunload', (e) => { if (P?.dirty()) e.preventDefault(); });
+
+// where to send: these fields are saved and shown again as they are named here
+const FIELDS = ['teamsUrl', 'ntfyUrl', 'ntfyToken', 'fwdashUrl', 'tgToken', 'tgChat', 'discordUrl'];
+
+// one switch with what it means, and its own settings while it is on
+function row(sw, k, on, extra, fallback) {
+  const [title, sub, urgent] = TEXT[k] || [fallback], box = h('input', { type: 'checkbox', role: 'switch', class: 'sw', checked: on }), more = extra ? h('div', { class: 'more' }, extra) : null;
+  sw[k] = box;
+  if (more) { const f = () => { more.hidden = !box.checked; }; box.addEventListener('change', f); f(); }
+  return h('div', { class: 'srow' }, h('label', {}, h('span', { class: 'grow1' }, h('b', {}, title), urgent ? tag('warn', 'urgent') : null, sub ? h('small', {}, sub) : null), box), more);
+}
+
+function page(me, x, rules, first) {
+  const c = x.settings, sw = {}, rows = h('div', { class: 'crules' });
+  const n = (name, v, p = {}) => h('input', { type: 'number', name, value: v, min: 1, required: true, ...p }), pick = (name, opts, v, label) => h('select', { name, 'aria-label': label }, opts.map(([o, t]) => h('option', { value: o, selected: String(o) === String(v) }, t)));
+
+  // ---------- sending ----------
+  // an address or token that is saved comes back as dots; typing replaces it
+  const secret = (name, label, p, how) => { const f = h('input', { type: 'text', id: name, name, value: c[name] || '', autocomplete: 'off', spellcheck: 'false', on: { focus: () => { if (f.value.startsWith('•')) f.select(); } }, ...p }); return { f, el: [h('div', { class: 'wide' }, h('label', { for: name }, label), h('div', { class: 'inline' }, f)), how ? note(how) : null] }; };
+  const https = { placeholder: 'https://…', pattern: 'https://.+|•+', title: 'An address that starts with https://' };
+  const teams = secret('teamsUrl', 'Address of the channel’s webhook', https, 'In Teams, open the menu of the channel, choose Workflows, then “Send webhook alerts to a channel”, and paste the address it gives you.');
+  const ntfy = secret('ntfyUrl', 'Address of your topic', { placeholder: 'https://ntfy.sh/your-secret-topic', pattern: 'https?://.+|•+', title: 'An address such as https://ntfy.sh/your-secret-topic' }, 'Install the ntfy app on your phone and subscribe to a topic with a long name that nobody can guess: anyone who knows it can read along.');
+  const access = secret('ntfyToken', 'Access token, only if your server asks for one', { placeholder: 'tk_…', pattern: 'tk_[0-9A-Za-z_\\-]+|•+', title: 'The token as ntfy shows it. It starts with tk_' }, 'You make one in the ntfy web app under Account, Access tokens, or with “ntfy token add” on your server. It must be allowed to write to the topic.');
+  const opened = secret('fwdashUrl', 'Address of fwdash on your phone, for buttons in the notifications', { placeholder: 'http://192.0.2.10:8084', pattern: 'https?://[^\\/\\s]+/?', title: 'An address such as http://192.0.2.10:8084, with nothing behind it' }, ['With it, a notification gets a button to block an address, or to approve or pause a new device. It works where your phone can open fwdash: at home or over your VPN. Each button works once, for a day. Whoever can read your topic and reach fwdash can press it too. ', link('Use the address of this page', () => { opened.f.value = location.origin; sync(); })]);
+  const token = secret('tgToken', 'Token of your bot', { placeholder: '123456789:AAF…', pattern: '[0-9A-Za-z:_\\-]+|•+', title: 'The token as BotFather shows it' }), chat = secret('tgChat', 'Number of the chat', { placeholder: '123456789' }, 'Ask @BotFather in Telegram for a new bot, and send your bot a message first: it may not start the conversation itself.');
+  const discord = secret('discordUrl', 'Address of the channel’s webhook', https, 'In Discord, open the settings of the channel, then Integrations, Webhooks.');
+  const CH = [['Microsoft Teams', () => teams.f.value, teams.el], ['ntfy', () => ntfy.f.value, [ntfy.el, access.el, opened.el]], ['Telegram', () => token.f.value && chat.f.value, [token.el, chat.el]], ['Discord', () => discord.f.value, discord.el]];
+  const using = () => CH.filter(([, on]) => on()).map(([t]) => t), dots = CH.map(() => h('span', {}));
+  const sentMsg = message(), last = x.recent.find((q) => q.sent !== 'quiet hours'), sending = async (e, path) => {
+    const b = e.currentTarget;
+    b.disabled = true;
+    sentMsg.className = 'msg'; // what it said last time no longer counts
+    try {
+      if (!me.dirty() || await save()) {
+        const r = await post(path);
+        if (r.sent.startsWith('not sent')) sentMsg.show(false, using().length ? `Not sent: ${using().join(' and ')} did not take it. The log of fwdash says why.` : 'Not sent: fill in one of the channels first.');
+        else sentMsg.show(!r.sent.includes('not sent'), 'Sent to ' + r.sent.replace(/ \+ /g, ' and '));
+      }
+    } catch (err) { sentMsg.show(false, err.message); }
+    b.disabled = false;
+  };
+  const test = btn('Send a test', (e) => sending(e, '/api/notify/test')), threat = btn('Test with a threat', (e) => sending(e, '/api/notify/test?kind=threat'), { title: 'Sends the newest real high threat of the last 7 days again, marked as a test' });
+  const more = [threat, btn('Test with Zenarmor', (e) => sending(e, '/api/notify/test?kind=zenarmor')), btn('Test with an update', (e) => sending(e, '/api/notify/test?kind=firmware'))];
+  const from = h('input', { type: 'time', name: 'quietFrom', value: c.quietFrom || '23:00', required: true, 'aria-label': 'From' }), to = h('input', { type: 'time', name: 'quietTo', value: c.quietTo || '07:00', required: true, 'aria-label': 'To' }), quiet = h('input', { type: 'checkbox', role: 'switch', class: 'sw', checked: !c.quietOff }), hours = h('div', { class: 'more' }, 'from ', from, ' to ', to);
+  const status = !using().length ? state('warn', 'Not set up: notifications are only listed in fwdash, under the bell') : !last ? null : last.sent.startsWith('not sent') ? state('warn', `The last one was ${last.sent}`) : last.sent.includes('not sent') ? state('warn', `The last one went to ${last.sent}`) : state('ok', `Last one sent ${ago(last.ts)}`);
+  const send = [
+    status, note('Fill in one or more. Each one gets every notification.'),
+    h('div', { class: 'chans' }, CH.map(([t, on, el], i) => h('details', { open: !!on() || (i === 0 && !using().length) }, h('summary', {}, h('b', {}, t), dots[i]), h('div', {}, el)))),
+    note('Anyone with these addresses can post in your channel, so fwdash shows a saved one only as dots. Clear a field to stop using it.'),
+    h('div', { class: 'acts2' }, test, more, sentMsg),
+    h('h3', {}, 'Quiet hours'),
+    h('div', { class: 'srow' }, h('label', {}, h('span', { class: 'grow1' }, h('b', {}, 'Send nothing at night'), h('small', {}, 'They are still listed under the bell. Those marked urgent are always sent')), quiet), hours),
+    h('h3', {}, 'How long to keep them'), h('label', { class: 'more' }, 'Keep notifications for ', n('keepDays', c.keepDays || 7, { max: 365 }), ' days'),
+  ];
+
+  // ---------- what to notify ----------
+  const summary = h('pre', { hidden: true }), sendIt = btn('Send it now', (e) => sending(e, '/api/summary?range=7d'), { hidden: true });
+  const example = link('Show this week’s', async () => {
+    if (!summary.hidden) { summary.hidden = sendIt.hidden = true; example.textContent = 'Show this week’s'; return; }
+    try { const s = await api('/api/summary?range=7d'); summary.textContent = s.title + '\n\n' + s.body; } catch (e) { summary.textContent = e.message; }
+    summary.hidden = sendIt.hidden = false; example.textContent = 'Hide it';
+  });
+  const extra = {
+    login_success: () => ['tell me about ', pick('loginMode', [['unusual', 'unusual logins only'], ['all', 'every login']], c.loginMode === 'all' ? 'all' : 'unusual', 'Which logins')],
+    wg_offline: () => ['after ', n('wgMinutes', c.wgMinutes || 30, { max: 1440, 'aria-label': 'Minutes' }), ' minutes'],
+    client_bw: () => ['over ', n('bwMbps', c.bwMbps, { 'aria-label': 'Mbps' }), ' Mbps for ', n('bwMinutes', c.bwMinutes, { 'aria-label': 'Minutes' }), ' minutes'],
+    block_spike: () => ['more than ', n('spikeTimes', c.spikeTimes, { min: 1.5, step: 0.5, 'aria-label': 'Times' }), ' times the usual number'],
+    cert_expiry: () => [n('certDays', c.certDays || 14, { max: 365, 'aria-label': 'Days' }), ' days before'],
+    new_country: () => ['for ', pick('newCountryScope', [['iot', 'only IoT networks'], ['all', 'every device']], c.newCountryScope === 'all' ? 'all' : 'iot', 'Which devices')],
+    weekly_summary: () => ['on ', pick('weeklyDay', DAYS.map((q, i) => [i, q]), c.weeklyDay, 'Day'), ' at ', pick('weeklyHour', Array.from({ length: 24 }, (_, i) => [i, String(i).padStart(2, '0') + ':00']), c.weeklyHour, 'Hour'), example, sendIt, summary],
+  };
+  const known = new Set(GROUPS.flatMap(([, l]) => l)), rest = Object.keys(x.titles).filter((k) => !known.has(k) && !TEXT[k]);
+  const events = [note('Everything you switch on is listed under the bell, and sent to the channels you set up. Those marked ', tag('warn', 'urgent'), ' are also sent in quiet hours.'),
+    h('div', { class: 'sgroups' }, GROUPS.map(([t, l], i) => h('section', {}, h('h3', {}, t), [...l, ...(i === GROUPS.length - 1 ? rest : [])].filter((k) => x.titles[k]).map((k) => row(sw, k, !!c.rules?.[k], extra[k]?.(), x.titles[k])))))];
+
+  // ---------- my alert rules ----------
+  const none = empty('You have no rules yet.');
+  const one = (r = {}) => {
+    const f = (label, name, p = {}, cls = '') => h('label', { class: cls }, label, h('input', { type: 'text', name, value: r[name] || '', autocomplete: 'off', ...p }));
+    const on = h('select', { name: 'on', on: { change: () => fit() } }, [['fw', 'The firewall log'], ['flow', 'Live traffic of devices']].map(([v, t]) => h('option', { value: v, selected: (r.on || 'fw') === v }, t)));
+    const el = h('fieldset', { class: 'crule' }, h('input', { type: 'hidden', name: 'id', value: r.id || '' }),
+      h('div', { class: 'inline' }, h('input', { type: 'checkbox', name: 'enabled', role: 'switch', class: 'sw', checked: r.enabled !== false, 'aria-label': 'On' }), h('input', { type: 'text', name: 'name', value: r.name || '', placeholder: 'Name, for example: Camera talks to China', maxlength: 80, required: true, 'aria-label': 'Name' }), h('button', { type: 'button', class: 'iconb', 'aria-label': 'Delete this rule', title: 'Delete this rule', on: { click: () => { el.remove(); sync(); } } }, icon('bin', 18))),
+      h('div', { class: 'two' }, h('label', {}, 'Look at', on), f('Country', 'cc', { placeholder: 'any, or CN', maxlength: 2, pattern: '[A-Za-z]{2}', title: 'Two letters, such as CN' }), f('From, address or network', 'src', { placeholder: 'any, or 192.0.2.0/24' }), f('To, address or network', 'dst', { placeholder: 'any' }),
+        f('Port', 'port', { type: 'number', min: 0, max: 65535, value: r.port || '', placeholder: 'any' }, 'fw'), h('label', { class: 'fw' }, 'Action', h('select', { name: 'action' }, [['any', 'Any'], ['block', 'Blocked'], ['pass', 'Allowed']].map(([v, t]) => h('option', { value: v, selected: (r.action || 'any') === v }, t)))), f('Interface', 'iface', { placeholder: 'any, or WAN' }, 'fw')),
+      check('Urgent: also send it in quiet hours', !!r.urgent, null, { name: 'urgent' }));
+    const fit = () => { for (const q of el.querySelectorAll('.fw')) q.hidden = on.value !== 'fw'; };
+    fit();
+    return el;
+  };
+  rows.append(...(rules || []).map(one));
+  const mine = [row(sw, 'custom_rule', !!c.rules?.custom_rule), note('You get a notification when traffic matches everything you fill in, at most once per 30 minutes for each rule. The firewall log knows ports and interfaces, but only of rules that log their connections. Live traffic knows whom every device talks to now, without ports.'),
+    none, rows, h('div', { class: 'acts2' }, btn('Add a rule', () => { const r = one(); rows.append(r); sync(); r.querySelector('[name=name]').focus(); }, { ic: 'plus' }))];
+
+  // ---------- watched devices and muted signatures: these take effect at once ----------
+  const watched = h('ul', { class: 'rows' }), add = h('select', { 'aria-label': 'Device' }), addRow = h('div', { class: 'acts2' }), doneMsg = message();
+  const watch = async (mac, on, name) => { try { await post('/api/watch', { mac, watch: on }); S.more.watch = { ...S.more.watch }; if (on) S.more.watch[mac] = true; else delete S.more.watch[mac]; changed('watch'); doneMsg.show(true, on ? `${name} is watched` : `${name} is no longer watched`); } catch (e) { doneMsg.show(false, e.message); } };
+  const label = (d) => d.name || d.ip || d.mac, toWatch = btn('Watch', () => { if (add.value) watch(add.value, true, add.selectedOptions[0].textContent); }, { ic: 'plus' });
+  addRow.append(add, toWatch, doneMsg);
+  const devices = [row(sw, 'device_watch', !!c.rules?.device_watch), watched, addRow];
+  let seen = '';
+  const drawWatched = () => {
+    const w = S.more.watch || {}, by = new Map((S.devices || []).map((d) => [d.mac, d])), on = Object.keys(w).filter((k) => w[k]), off = [...by.values()].filter((d) => d.mac && !w[d.mac]).sort((a, b) => label(a).localeCompare(label(b)));
+    const sig = JSON.stringify([on.map((k) => [k, by.get(k)?.online, by.get(k)?.name]), off.map((d) => [d.mac, label(d)])]);
+    if (sig === seen) return;
+    seen = sig;
+    watched.replaceChildren(...(on.length ? on.map((k) => { const d = by.get(k) || { mac: k }; return h('li', {}, h('div', {}, h('b', {}, label(d)), h('small', {}, [d.name ? d.ip : '', k].filter(Boolean).join(', '))), h('span', { class: 'inline' }, d.online == null ? null : state(d.online ? 'ok' : 'warn', d.online ? 'Online' : 'Offline'), btn('Stop watching', () => watch(k, false, label(d))))); }) : [h('li', {}, 'You are not watching any device yet.')]));
+    const v = add.value;
+    add.replaceChildren(h('option', { value: '' }, 'Choose a device'), ...off.map((d) => h('option', { value: d.mac, selected: d.mac === v }, label(d))));
+    sync();
+  };
+  const mutedList = h('ul', { class: 'rows' }), muted = [note('Threats of these signatures are stored, but not shown, not counted and never sent. You mute one in the Threats tile.'), mutedList];
+  const drawMuted = () => {
+    const l = Object.entries(S.muted);
+    mutedList.replaceChildren(...(l.length ? l.map(([sid, sig]) => h('li', {}, h('div', {}, h('b', {}, sig || 'Signature ' + sid), h('small', {}, 'number ' + sid)), btn('Show again', async (e) => { const b = e.currentTarget; b.disabled = true; try { await post('/api/mute', { sid: +sid, mute: false }); delete S.muted[sid]; changed('muted'); } catch (err) { b.textContent = err.message; } }))) : [h('li', {}, 'Nothing is muted.')]));
+    sync();
+  };
+
+  // ---------- new devices: held back until you approve them ----------
+  const holds = h('input', { type: 'checkbox', role: 'switch', class: 'sw' }), nets = h('div', { class: 'ticks' }), never = h('textarea', { rows: 4, spellcheck: 'false', 'aria-label': 'Never hold back', placeholder: '192.0.2.20' }), heldMsg = message(), askHere = h('div', {}), netsBox = h('div', { class: 'more block' });
+  const heldPane = h('div', {}, empty('Loading…'));
+  let q0 = null, wasHeld = null; // what OPNsense and fwdash have now; null until it is known
+  const heldNow = () => ({ on: holds.checked, nets: [...nets.querySelectorAll('input:checked')].map((i) => i.value), never: never.value.split(/[\s,;]+/).filter(Boolean) }), heldSig = () => (q0 ? JSON.stringify(heldNow()) : null);
+  const showHeld = (q) => {
+    q0 = q; holds.checked = q.on; never.value = q.never.join('\n');
+    nets.replaceChildren(...q.nets.map((t) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: t.key, checked: q.sel.includes(t.key), disabled: !t.covered && !q.sel.includes(t.key) }), h('span', {}, t.name, t.covered ? null : h('small', {}, 'not in the rule for pausing')))));
+    wasHeld = heldSig(); sync();
+  };
+  const loadHeld = async () => {
+    try {
+      const q = await api('/api/quarantine'), out = q.nets.filter((t) => !t.covered);
+      showHeld(q);
+      netsBox.replaceChildren(...[h('b', {}, 'On these networks'), nets, out.length ? note(`The rule “fwdash: paused devices (no internet)” on OPNsense decides which networks can be used. Add ${out.map((t) => t.name).join(', ')} to that rule to use ${out.length > 1 ? 'them' : 'it'} here.`) : null,
+        h('b', {}, 'Never hold these back'), note('An address, a network or a MAC address on each line. For example a server that gets another MAC address each time it starts.'), never].filter(Boolean));
+      heldPane.replaceChildren(...[q.error ? callout('bad', 'New devices are not held back', q.error + '.') : null,
+        h('div', { class: 'srow' }, h('label', {}, h('span', { class: 'grow1' }, h('b', {}, 'Hold back new devices'), h('small', {}, 'A device that fwdash never saw before has no internet until you approve it. It can still reach your own network')), holds), netsBox),
+        note('Every device fwdash knows now is approved. A phone that changes its MAC address for each network counts as new once. Only IPv4 is held back.'), askHere, heldMsg, h('h3', {}, 'Waiting for approval'), heldList(heldMsg)].filter(Boolean));
+      sync();
+    } catch (e) { heldPane.replaceChildren(callout('bad', 'This could not be loaded', e.message), btn('Try again', loadHeld)); }
+  };
+  const saveHeld = async () => {
+    const v = heldNow();
+    if (v.on && !q0.ready && !await pauseReady(askHere, heldMsg, 'Set up')) throw new Error('Not saved: new devices need the rule for pausing');
+    showHeld(await post('/api/quarantine', v));
+  };
+
+  // ---------- what others say about an address (AbuseIPDB): takes effect at once ----------
+  const repMsg = message(), repBox = h('div', {}), repKey = h('input', { type: 'text', id: 'abuseKey', autocomplete: 'off', spellcheck: 'false', placeholder: 'The key of your account' });
+  const repSave = btn('Test and save', async () => {
+    if (!repKey.value.trim()) { repMsg.show(false, 'Fill in the key first'); return; }
+    repSave.disabled = true;
+    try { showRep(await post('/api/reputation', { key: repKey.value.trim() })); repKey.value = ''; repMsg.show(true, 'It works. Open an address on the internet to see its reputation.'); } catch (e) { repMsg.show(false, e.message); }
+    repSave.disabled = false;
+  }, { class: 'main' });
+  repKey.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); repSave.click(); } });
+  const repPane = [note('Shows how often others reported an address, in its details. This needs a free account at AbuseIPDB. fwdash then sends them the address you open, and nothing else. Without an account nothing is sent.'), repBox, repMsg];
+  const showRep = (r) => {
+    const web = h('a', { class: 'link', href: 'https://www.abuseipdb.com/account/api', target: '_blank', rel: 'noopener noreferrer' }, 'abuseipdb.com');
+    repBox.replaceChildren(...(r.on ? [h('p', {}, r.error ? state('warn', cap(r.error)) : state('ok', 'In use' + (r.left >= 0 ? `, ${r.left} of ${r.limit} lookups left today` : ''))), h('div', { class: 'acts2' }, sure('Remove the account', 'Remove the key and everything that was looked up?', 'Remove', async () => { showRep(await post('/api/reputation', { remove: true })); repMsg.show(true, 'Removed. Nothing is sent to AbuseIPDB any more.'); }))]
+      : [h('div', { class: 'form wide' }, h('label', { for: 'abuseKey' }, 'API key'), h('div', { class: 'inline' }, repKey, repSave)), note('Make one at ', web, ' under API. fwdash keeps it and never shows it again.')]));
+    S.more.repOn = r.on; sync();
+  };
+  const loadRep = async () => { try { showRep(await api('/api/reputation')); } catch (e) { repMsg.show(false, e.message); } };
+
+  // ---------- the page: a list of parts, one part at a time, and one Save for all ----------
+  const panes = Object.fromEntries(Object.entries({ send, events, rules: mine, watch: devices, held: heldPane, muted, rep: repPane }).map(([k, l]) => [k, h('div', { 'data-tab': k }, l)])), small = {}, tabs = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, h('button', { type: 'button', on: { click: () => me.go(k) } }, h('b', {}, t), small[k] = h('small', {}))]));
+  const what = h('b', {}), saveB = h('button', { type: 'submit', class: 'btn main' }, 'Save'), undo = btn('Undo', () => load(me, tab)), drop = btn('Close without saving', () => { me.dirty = () => false; me.win.close(); }, { hidden: true }), saveMsg = message(), bar = h('div', { class: 'savebar', hidden: true }, what, saveMsg, h('span', { class: 'gap' }), drop, undo, saveB);
+  const form = h('form', { class: 'form', novalidate: true, on: { submit: (e) => { e.preventDefault(); save(); }, input: () => sync(), change: () => sync() } }, Object.values(panes), bar);
+  const el = (name) => form.elements[name];
+  const settings = () => ({ ...Object.fromEntries(FIELDS.map((k) => [k, el(k).value.trim()])), rules: Object.fromEntries(Object.entries(sw).map(([k, b]) => [k, b.checked])), bwMbps: +el('bwMbps').value, bwMinutes: +el('bwMinutes').value, wgMinutes: +el('wgMinutes').value, loginMode: el('loginMode').value, spikeTimes: +el('spikeTimes').value, newCountryScope: el('newCountryScope').value, weeklyDay: +el('weeklyDay').value, weeklyHour: +el('weeklyHour').value, quietFrom: from.value, quietTo: to.value, quietOff: !quiet.checked, keepDays: +el('keepDays').value, certDays: +el('certDays').value });
+  const myRules = () => [...rows.children].map((f) => { const q = (k) => f.querySelector(`[name=${k}]`), t = (k) => q(k).value.trim(); return { id: t('id'), name: t('name'), enabled: q('enabled').checked, on: t('on'), src: t('src'), dst: t('dst'), cc: t('cc').toUpperCase(), port: +t('port') || 0, action: t('action'), iface: t('iface'), urgent: q('urgent').checked }; });
+  let tab = '', was = null, wasRules = null, gone = 0;
+  const now = () => JSON.stringify(settings()), nowRules = () => JSON.stringify(myRules());
+  me.dirty = () => was !== null && (now() !== was || nowRules() !== wasRules || heldSig() !== wasHeld);
+  function sync() {
+    if (was === null) return;
+    const on = Object.entries(sw).filter(([k]) => k !== 'custom_rule' && k !== 'device_watch'), w = Object.values(S.more.watch || {}).filter(Boolean).length, m = Object.keys(S.muted).length, d = me.dirty();
+    small.send.textContent = using().join(', ') || 'Not set up';
+    CH.forEach(([, on], i) => { const v = !!on(); if (dots[i].dataset.on !== String(v)) { dots[i].dataset.on = v; dots[i].replaceChildren(v ? state('ok', 'In use') : h('span', { class: 'dim' }, 'Not in use')); } });
+    small.events.textContent = `${on.filter(([, b]) => b.checked).length} of ${on.length} on`;
+    small.rules.textContent = !rows.children.length ? 'None' : sw.custom_rule.checked ? plural(rows.children.length, 'rule') : 'Switched off';
+    small.watch.textContent = !w ? 'None' : sw.device_watch.checked ? plural(w, 'device') : 'Switched off';
+    small.muted.textContent = m ? plural(m, 'signature') : 'None';
+    small.held.textContent = !q0 ? '' : !q0.on ? 'Not held back' : waiting().length ? plural(waiting().length, 'device') + ' waiting' : 'Held back'; netsBox.hidden = !holds.checked;
+    small.rep.textContent = S.more.repOn ? 'In use' : 'Not set up';
+    none.hidden = !!rows.children.length; hours.hidden = !quiet.checked;
+    test.textContent = d ? 'Save and send a test' : 'Send a test'; for (const b of more) b.hidden = d;
+    if (d) { clearTimeout(gone); saveMsg.className = 'msg'; what.textContent = 'Not saved yet'; }
+    what.hidden = undo.hidden = saveB.hidden = !d;
+    if (d || !gone) bar.hidden = !d;
+    if (!d) drop.hidden = true;
+  }
+  const said = (ok, text) => { bar.hidden = false; saveMsg.show(ok, text); clearTimeout(gone); gone = ok ? setTimeout(() => { gone = 0; bar.hidden = !me.dirty(); }, 4000) : 0; };
+  async function save() {
+    const bad = [...form.elements].find((e) => e.willValidate && !e.validity.valid && !e.closest('.more[hidden]'));
+    if (bad) { me.go(bad.closest('[data-tab]').dataset.tab); const box = bad.closest('details'); if (box) box.open = true; bad.reportValidity(); return false; }
+    let at = 'send';
+    saveB.disabled = true;
+    try {
+      const a = settings(), r = nowRules();
+      await post('/api/notify', a);
+      const kept = (await api('/api/notify')).settings; // as saved, with dots for what stays secret
+      for (const k of FIELDS) el(k).value = kept[k] || '';
+      was = now();
+      if (r !== wasRules) {
+        at = 'rules';
+        await post('/api/rules/custom', JSON.parse(r));
+        (await api('/api/rules/custom')).forEach((q, i) => { const f = rows.children[i]?.querySelector('[name=id]'); if (f) f.value = q.id; }); // a new rule gets its number
+        wasRules = nowRules();
+      }
+      if (heldSig() !== wasHeld) { at = 'held'; await saveHeld(); }
+      said(true, 'Saved'); sync();
+      return true;
+    } catch (e) { me.go(at); sync(); said(false, e.message); return false; } finally { saveB.disabled = false; }
+  }
+  me.ask = () => { drop.hidden = false; what.textContent = 'Save your changes first?'; bar.hidden = false; saveB.focus(); };
+  me.go = (k) => {
+    tab = k;
+    for (const q in panes) { panes[q].hidden = q !== k; if (q === k) tabs[q].setAttribute('aria-current', 'page'); else tabs[q].removeAttribute('aria-current'); }
+    tabs[k].scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    setHash(k, false);
+    me.win.body.scrollTop = 0;
+  };
+  was = now(); wasRules = nowRules();
+  drawWatched(); drawMuted(); sync(); loadHeld(); loadRep();
+  me.go(TABS[first] ? first : using().length ? 'events' : 'send');
+  live(form, ['watch', 'devices', 'muted', 'held'], () => { drawWatched(); drawMuted(); sync(); }, { always: true });
+  return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs)), form)];
+}

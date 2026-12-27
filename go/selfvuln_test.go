@@ -195,18 +195,20 @@ func TestFixedInPicksTheFirstFixAbove(t *testing.T) {
 }
 
 func TestSelfAuditNotifiesOnceAndSurvivesFailure(t *testing.T) {
-	a, st := newTestApp(t)
+	a := testApp(t)
+	st := a.st
+	a.notif.Save(NotifySettings{Rules: map[string]bool{"self_vuln": true}, QuietOff: true})
 	fail := false
 	srv := osvServer(t, map[string][]string{"stdlib": {"GO-2099-0001"}}, &fail)
 	a.selfHTTP, a.selfAPI = srv.Client(), srv.URL
 	vulns := []SelfVuln{{ID: "GO-2099-0001", Pkg: "stdlib", Version: "1.22.0", Title: "Request smuggling in net/http", CVEs: []string{"CVE-2099-0001"}, URL: "https://pkg.go.dev/vuln/GO-2099-0001", Fixed: "1.22.2"}}
 	a.setSelfAudit(SelfAudit{Checked: time.Now().UnixMilli(), Vulns: vulns})
-	n := notes(t, st, "vulnerable")
-	if len(n) != 1 || !strings.Contains(n[0], "• Go 1.22.0: Request smuggling in net/http (CVE-2099-0001) · fixed in 1.22.2") || !strings.Contains(n[0], "docker compose pull") {
+	n := notes(t, st, "self_vuln")
+	if len(n) != 1 || !strings.Contains(n[0], "• Go 1.22.0: Request smuggling in net/http (CVE-2099-0001) · fixed in 1.22.2") || !strings.Contains(n[0], "docker compose build --pull") {
 		t.Fatalf("%q", n)
 	}
 	a.setSelfAudit(SelfAudit{Checked: time.Now().UnixMilli(), Vulns: vulns})
-	if n := notes(t, st, "vulnerable"); len(n) != 1 {
+	if n := notes(t, st, "self_vuln"); len(n) != 1 {
 		t.Fatalf("notified again: %q", n)
 	}
 	// a real check against the test server: this program's own packages
@@ -265,7 +267,7 @@ func TestOPNsenseViewShowsFwdashItself(t *testing.T) {
 	if tab == nil || len(tab.Rows) != 1 || tab.Rows[0][0].V != "Go" || tab.Rows[0][5].V != "1.22.2" {
 		t.Fatalf("table: %+v", tab)
 	}
-	if txt := get(t, h, "/api/report?panels=opnsense&format=txt").Body.String(); !strings.Contains(txt, "GO-2099-0001") {
+	if txt := getURL(t, h, "/api/report?panels=opnsense&format=txt").Body.String(); !strings.Contains(txt, "GO-2099-0001") {
 		t.Fatal("not in the text report")
 	}
 	a.mu.Lock()

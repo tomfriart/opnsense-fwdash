@@ -63,7 +63,7 @@ func (a *App) pollHealth(ctx context.Context) error {
 	h := a.health
 	a.mu.Unlock()
 	a.hub.Send("health", h)
-	a.checkWAN(gws)
+	a.checkWAN(wanGateways(gws))
 	return nil
 }
 

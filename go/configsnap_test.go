@@ -171,7 +171,7 @@ func TestLinksAndDowntime(t *testing.T) {
 	}
 	a.checkLinks(time.Now().Add(6 * time.Minute))
 	n := notes(t, st, "conn_lost")
-	if len(n) != 1 || !strings.Contains(n[0], "connection refused") {
+	if len(n) != 1 || !strings.Contains(n[0], "refuses connections") {
 		t.Fatalf("want one notice for OPNsense only, got %q", n)
 	}
 	a.linkResult("OPNsense", nil)

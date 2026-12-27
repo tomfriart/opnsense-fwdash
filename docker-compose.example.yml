@@ -1,4 +1,4 @@
-# Copy this file to docker-compose.yml, fill in your firewall below, then:
+# Copy this file to docker-compose.yml, fill in your OPNsense below, then:
 #   docker compose up -d
 services:
   fwdash:
@@ -8,64 +8,115 @@ services:
     # image: fwdash:local
     container_name: fwdash
     restart: unless-stopped
-    # hardening: runs as a normal user (65532) from a read-only image with no extra Linux rights
-    read_only: true
-    tmpfs:
-      - /tmp
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
     ports:
-      - "8084:8080"            # web UI on http://<docker-host>:8084
-      # optional, for the sinkhole (SINK below): the fake server, TCP and UDP
+      - "8084:8080"            # web UI on https://<WEB_HOSTNAME>:8084
+      # only for the sinkhole (SINK below): the fake server, TCP and UDP
       # - "8085:8085/tcp"
       # - "8085:8085/udp"
+    secrets:
+      - opnsense_url
+      - opnsense_key
+      - opnsense_secret
+      - web_user
+      - web_password
+      - tls_cert_password
+      # - adguard_password
     environment:
-      # ---- your OPNsense firewall ----
-      # address of the OPNsense web GUI / API: an IP, IP:port, or a full https:// URL
-      OPNSENSE_URL: "192.168.1.1"
-      # System > Access > Users > (api user) > API keys
-      OPNSENSE_KEY: ""
-      OPNSENSE_SECRET: ""
-      # "true" accepts OPNsense's own self-signed certificate
+      # ---- your OPNsense ----
+      # address, API key and secret: read from Docker secrets (see "secrets:" below and the README).
+      # Each is a file with only that value in it (Linux: chmod 400).
+      # (OPNSENSE_URL / OPNSENSE_KEY / OPNSENSE_SECRET as plain variables also work, but
+      # "docker inspect" shows them.)
+      OPNSENSE_URL_FILE: /run/secrets/opnsense_url
+      OPNSENSE_KEY_FILE: /run/secrets/opnsense_key
+      OPNSENSE_SECRET_FILE: /run/secrets/opnsense_secret
+      # trust only the certificate of your OPNsense: run "docker compose run --rm fwdash probe",
+      # compare the value with OPNsense, and paste it here
+      OPNSENSE_TLS_FINGERPRINT: ""
+      # "true" accepts any certificate. Only needed for a self-signed one while the fingerprint
+      # above is empty; with a fingerprint, that decides
       OPNSENSE_INSECURE_TLS: "true"
-      # ---- other settings ----
-      TZ: Europe/Brussels      # your time zone
-      RETENTION_DAYS: "7"      # how long the firewall log, alerts and traffic history are kept
-      # host names you open fwdash with (IP addresses always work), e.g. "fwdash.home.lan,dash.example.com"
-      ALLOWED_HOSTS: ""
-      # your own reverse proxies (addresses or networks) whose X-Forwarded-For names the real sender;
-      # empty: anything on a WireGuard or OpenVPN tunnel
-      # TRUSTED_PROXIES: "192.168.1.10"
-      # fwdash checks its own packages at OSV.dev once a day (only names and versions are sent)
-      # SELF_VULN_CHECK: "false"
-      # optional: AdGuard Home, for the domains each device looks up
+      # your own reverse proxies (addresses or networks) whose X-Forwarded-For names the real
+      # sender of a threat; empty: anything on a WireGuard or OpenVPN tunnel
+      TRUSTED_PROXIES: ""
+      # ---- optional: AdGuard Home, for the names each device looks up ----
       # ADGUARD_URL: "http://192.168.1.1:3000"
       # ADGUARD_USER: ""
-      # ADGUARD_PASSWORD: ""
-      # optional: up to two more AdGuard Home servers (devices that use a second DNS server)
-      # ADGUARD2_URL: "http://192.168.1.2"
-      # ADGUARD2_USER: ""
-      # ADGUARD2_PASSWORD: ""
-      # ADGUARD3_URL: ""
-      # ADGUARD3_USER: ""
-      # ADGUARD3_PASSWORD: ""
-      # optional: sinkhole, a fake server for devices you do not want to phone home.
-      # <docker-host IP>:<port>, with the port mapped above
+      # ADGUARD_PASSWORD_FILE: /run/secrets/adguard_password
+      # up to two more (devices that use a second DNS server): ADGUARD2_... and ADGUARD3_...
+      # ---- optional: sinkhole, a fake server for devices that should not phone home ----
+      # <address of this machine>:<port>, with the port mapped above
       # SINK: "192.168.1.2:8085"
+      # ---- web access: HTTPS and login ----
+      # the name you open fwdash by (a DNS name that points at this machine); used for the
+      # self-signed certificate, and checked against your own certificate at start-up
+      WEB_HOSTNAME: "fwdash.example.lan"
+      # HTTPS with your own certificate: a .pfx (PKCS#12) file in the ./ssl folder next to this
+      # file. Its password is the Docker secret tls_cert_password. A renewed file is picked up
+      # within a minute. Leave TLS_CERT_FILE empty and fwdash still starts with HTTPS, using a
+      # self-signed certificate it makes itself (kept in /data; browsers will warn). It does the
+      # same when the file is missing or cannot be opened, and sends a notification.
+      TLS_CERT_FILE: "fwdash.pfx"
+      TLS_CERT_PASSWORD_FILE: /run/secrets/tls_cert_password
+      # "true" = plain HTTP, no certificate at all (not with a login: the password would be readable)
+      TLS_DISABLE: "false"
+      # user name and password asked before the page opens: Docker secrets web_user and
+      # web_password (remove these two lines and the secrets to have no login). The page can
+      # change your firewall (block, pause, sinkhole, services), so keep the login on
+      WEB_USER_FILE: /run/secrets/web_user
+      WEB_PASSWORD_FILE: /run/secrets/web_password
+      # lockout after 5 wrong passwords from one address: for how many minutes (1-1440)
+      LOCKOUT_MINUTES: "5"
+      # "true" = never lock anyone out
+      LOCKOUT_DISABLED: "false"
+      # host names you open fwdash with (IP addresses always work), e.g. "fwdash.home.lan,dash.example.com"
+      ALLOWED_HOSTS: ""
+      # who may open fwdash: IPs or CIDR ranges, comma separated; enforced only with
+      # WEB_ALLOW_ENABLED "true". Not usable behind Docker Desktop (see the README).
+      WEB_ALLOW: ""
+      WEB_ALLOW_ENABLED: "false"
+      # ---- other settings ----
+      TZ: Europe/Brussels      # your time zone
+      RETENTION_DAYS: "7"      # how long the firewall log, threats and traffic history are kept
+      # "false" skips the 130 MB city database: the zoomed-in map then shows blocks per country only
+      GEO_CITY: "true"
+      # "false" stops the daily check of fwdash's own Go version and libraries at OSV.dev
+      SELF_VULN_CHECK: "true"
+      # daily database copies kept in /data/backups ("0" turns them off); each is as big as the database
+      BACKUP_KEEP: "3"
+    # hardening: no Linux capabilities, no privilege escalation, read-only filesystem
+    # except the data volume and a small /tmp; the image runs as an unprivileged user
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777
     volumes:
-      - ./data:/data           # database, GeoIP files and backups
+      - fwdash-data:/data      # database, configuration copies and GeoIP files
       # when building yourself: serve the page from this folder, so edits need no rebuild
       # - ./static:/static:ro
-    # Unraid only: icon and WebUI link on the Docker page
-    # The image already sets the Unraid icon (from GitHub). On Unraid you can add the WebUI link,
-    # or serve the icon from fwdash itself if the Unraid server has no internet:
-    # labels:
-    #   net.unraid.docker.webui: "http://<docker-host>:8084/"
-    #   net.unraid.docker.icon: "http://<docker-host>:8084/icons/icon-512.png"
+      - ./ssl:/ssl:ro          # the .pfx certificate (TLS_CERT_FILE)
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+secrets:
+  opnsense_url:
+    file: ${USERPROFILE}/.fwdash-opnsense/opnsense_url         # Linux: e.g. /etc/fwdash/opnsense_url
+  opnsense_key:
+    file: ${USERPROFILE}/.fwdash-opnsense/opnsense_key
+  opnsense_secret:
+    file: ${USERPROFILE}/.fwdash-opnsense/opnsense_secret
+  web_user:
+    file: ${USERPROFILE}/.fwdash-opnsense/web_user
+  web_password:
+    file: ${USERPROFILE}/.fwdash-opnsense/web_password
+  tls_cert_password:
+    file: ${USERPROFILE}/.fwdash-opnsense/tls_cert_password
+  # adguard_password:
+  #   file: ${USERPROFILE}/.fwdash-opnsense/adguard_password
+
+volumes:
+  fwdash-data:

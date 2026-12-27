@@ -58,7 +58,7 @@ func (a *App) loadInterfaces(ctx context.Context) error {
 					if name == "" {
 						name = dev
 					}
-					nets = append(nets, ifNet{name: name, device: dev, net: n})
+					nets = append(nets, ifNet{name: name, device: dev, net: n, ip: x.IPAddr})
 				}
 			}
 		}

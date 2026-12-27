@@ -1,8 +1,8 @@
 package main
 
 // A daily copy of the database (data/backups/fwdash-2006-01-02.db, the newest
-// three kept), and one before a version changes the tables, so an older fwdash
-// can be put back with its own data.
+// BACKUP_KEEP kept, 3 by default, 0 = off), so a damaged database or a bad
+// update can be undone with at most a day of history lost.
 
 import (
 	"context"
@@ -14,8 +14,6 @@ import (
 	"strings"
 	"time"
 )
-
-const backupsKept = 3
 
 // backupTo writes a consistent copy of the open database to dir/name. The copy
 // is made under a temporary name first, so a half-written one never looks done.
@@ -54,9 +52,13 @@ func (s *Store) Backup(dir string, keep int, now time.Time) (string, error) {
 }
 
 func (a *App) backupDaily(context.Context) error {
-	f, err := a.st.Backup(filepath.Join(a.dataDir, "backups"), backupsKept, time.Now())
+	if a.backupKeep <= 0 || a.dataDir == "" {
+		return nil
+	}
+	start := time.Now()
+	f, err := a.st.Backup(filepath.Join(a.dataDir, "backups"), a.backupKeep, start)
 	if f != "" {
-		log.Printf("backup: %s", f)
+		log.Printf("backup: %s (%s)", f, time.Since(start).Round(time.Second))
 	}
 	return err
 }

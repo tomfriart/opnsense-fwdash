@@ -1,234 +1,294 @@
-# <img src="static/icons/icon.svg" alt="" width="44" align="top"> fwdash
+# <img src="static/icons/icon.svg" alt="" width="44" align="top"> fwdash for OPNsense
 
 [![Tests](../../actions/workflows/tests.yml/badge.svg)](../../actions/workflows/tests.yml)
 
 A live dashboard for an **OPNsense** firewall. It runs as one Docker container and talks
 **directly to the OPNsense API**: no database server, log shipper or other containers needed.
 
-![fwdash overview](docs/screenshots/overview.png)
+Version 2 has a new page with your own layout, HTTPS, a login, Teams notifications and much faster long
+periods. Coming from version 1? Read [the note about that](#3-run-it) before you update.
 
-<sub>Screenshots use made-up data: every name, address, domain and number is an example.</sub>
+<sub>The screenshots in `docs/` are still from version 1; the page looks different now.</sub>
+
+## The page
+
+- **Five boards**: Overview, Traffic, Security, Devices and OPNsense. A tile that needs you turns
+  amber or red and says why
+- **Your own layout**: **Unlock** in the header lets you drag tiles, resize them by the corner, take
+  them off a board and put them back from the tray (with the keyboard: arrows move, Shift + arrows
+  resize, Delete takes off). Undo and *Default layout* are there too; Escape or **Lock** locks it
+  again. The layout is kept on the server, so every browser shows the same
+- **Live, or a period** (1 h, 24 h, 7 d, 30 d, 1 y) for the whole page, and a pause button
+- **Map**: Ctrl + scroll zooms at the pointer (Cmd on a Mac, pinch on a touch screen), drag moves it.
+  Live, a red dot pulses where a connection is blocked and slowly fades; a period shows how many per
+  country. Blocked countries are striped, bolder with more traffic. Hovering a country shows its
+  traffic, connections, last block and rules, refreshed every second. The play button plays back the
+  last 24 hours, or the chosen period, in half a minute
+- **Dark and light**, works on a phone, and can be installed there as an app
 
 ## What it shows
 
-- **At a glance**: blocks and passes per minute, threats in the last hour, internet download and
-  upload right now with a graph of the last 15 minutes, and the countries your GeoIP rules block
-- **Live firewall log** (pass / block) with filters; click a rule to hide its entries (one switch
-  turns that off again, kept on the server for every browser). In the history views the footer says
-  how many entries the range holds, how far back the shown ones go and how long the log is kept.
-  **Suricata threats**, grouped per sender; mute a noisy signature with one click.
-  Behind a reverse proxy of your own (say a VPS reached over WireGuard) the real sender is shown,
-  taken from the proxy's `X-Forwarded-For` header in Suricata's alert (see `TRUSTED_PROXIES`)
-- **IP details** for any address: country, owner (AS), reverse DNS, first and last seen, blocks per
-  hour, ports tried and recent events, with **Block this IP**
-- **Top blocked** source IPs, targeted ports and the rules that block most
-- **World map** of traffic per country, with the countries your GeoIP rules block hatched (every
-  WAN rule that uses a GeoIP alias is read, allow-lists and block-lists together);
-  click a country to allow or block it. **Exceptions** are shown too: addresses in a blocked country
-  that a pass rule placed above the GeoIP block lets in anyway get an amber `[DE 203.0.113.7]` tag,
-  and hovering the country lists them with their rule. In the 1 h / 24 h / 7 d views a red dot per country shows the
-  number of blocks; zoom in (Ctrl + scroll, pinch or the + button) to see the blocked IPs at their
-  approximate city location (live blocks too). Hover a country or dot for details; the text updates live
-- **Traffic per device** (download / upload, local traffic included), top talkers and a live "who talks to whom" flow chart
-- **Devices** from DHCP with names, MAC vendor, new-device detection, live connections
-  (close one with a click), **pause internet** per device, now or on a weekly **schedule**
-  (e.g. no internet 21:00–07:00 on school nights), and **watched devices** that notify you
-  when they go offline or come back, and a **sinkhole** per device: traffic to chosen IPs, networks or
-  domains goes to a fake server in fwdash instead, so a device that phones home thinks it got through
-- **Exposure**: port forwards and WAN rules that let traffic in
-- Firewall **health**: gateways, latency and loss history, CPU, memory, states, interface errors,
-  DHCP pool usage, temperature, services (with restart), certificate expiry, logins,
-  configuration changes with a diff view
-- **Updates and known vulnerabilities**: fwdash makes OPNsense look for updates every hour and
-  lists the packages a pending update changes. Every 6 hours it runs OPNsense's security audit,
-  which checks the installed packages against the FreeBSD vulnerability database, and shows each
-  vulnerable package with links to its CVEs and whether the pending update installs a newer version
-- **Checks itself**: once a day fwdash compares the Go version and Go modules it was built with, and
-  the packages of its image, with [OSV.dev](https://osv.dev), and shows known vulnerabilities next
-  to OPNsense's (with a notification). Only these package names and versions are sent. Advisories
-  about Go packages fwdash does not contain, or about another operating system, are left out
-- **Configuration history**: fwdash keeps its own copy of the OPNsense configuration each time it
-  changes (up to 400 days, secrets not stored) and compares any two versions by section, item and
-  field; an urgent alert when IDS settings, firewall rules, port forwards, aliases, users, admin
-  access or WireGuard change
-- **Connection watch**: an alert when fwdash cannot reach OPNsense or one of your AdGuard Home servers for 5 minutes, and
-  after a restart if fwdash itself was down; a Docker healthcheck
-- **WireGuard** peers, **CrowdSec** decisions (with unban), firewall **rule usage**
-- **Zenarmor**: engine health, threats detected / blocked, threat categories, top apps and hosts;
-  alerts for malware or phishing detections and when Zenarmor stops or goes into bypass
-- **DNS per device** (from up to three AdGuard Home servers, or the Unbound query log): the domains each device looks up,
-  devices that skip your DNS (their own DNS server or encrypted DNS), and devices that suddenly
-  use a network or service they never used before
-- **Monthly data use** per device with optional limits. It counts internet traffic only, so a
-  backup to your NAS does not use up a device's limit
-- **Notifications** to ntfy, Telegram or Discord, with quiet hours, a weekly summary and your own
-  alert rules. Each alert can be turned on or off: high-severity threats, new devices, a device
-  talking to a new country or using a new service, DNS bypass, a device over a bandwidth limit,
-  WAN down or packet loss, block spikes, WireGuard peers offline, CrowdSec bans, Zenarmor,
-  configuration changes, OPNsense updates, new known vulnerabilities, logins, certificates about to
-  expire, services that stop, DHCP pools almost full, monthly data limits and watched devices
-- **Full view of every panel** (the ⤢ button): the panel full screen with more detail, longer
-  lists you can sort and page through, filters, and its own time range: Live, 1 h to 1 year, this or
-  last month, or any from/to you pick; the range you pick is kept for the next panel you open. Drag
-  across a chart (or click a bar) to zoom in. In Live it updates as new data comes in (about every
-  second), and can be paused. The map shows blocks (red dots) and threats (warning signs coloured
-  by level, with a level filter), each can be switched off; zoom in to see where the addresses are, and click a country or dot for its log
-- **Reports**: export a full view, or any set of panels (the Export button), as an HTML page with
-  charts and tables (prints well to PDF), as CSV (a .zip with one file per table) or as plain text
-- History (1 h, 24 h, 7 d, 30 d, 1 y), customisable layout, installable as a web app on phones
+- **Internet speed**, and **blocked and allowed connections** in the same kind of live graph, with
+  what is usual at this hour
+- **Live firewall log** with filters. Click a rule to hide its entries; the choice is kept on the
+  server. The search finds addresses, ports, rules, device names and services such as `Telnet`
+- **Threats** from Suricata, grouped per sender: country, network and AS number, the targeted device
+  and service, the port forward it came through, and links to the CVE. High ones stay at the top for
+  24 hours. Hide a sender, or mute a noisy signature. Behind a reverse proxy of your own (say a VPS
+  reached over WireGuard) the real sender is shown, taken from the proxy's `X-Forwarded-For` header
+  in Suricata's alert (see `TRUSTED_PROXIES`)
+- **Details of any address**: country, owner (AS), reverse DNS, first and last seen, blocks per hour,
+  ports tried and recent events, with a button to block it. With your own free AbuseIPDB account also
+  how often others reported it
+- **Why is this blocked?** Fill in a device and where it wants to go: fwdash follows the DNS filter,
+  port forwards, rules and lists of OPNsense and tells what stops it. Also the other way, from the
+  internet to a device. It only looks
+- **World map** of traffic per country, with the countries your GeoIP rules block. Every WAN rule
+  that uses a GeoIP alias is read, allow-lists and block-lists together. Select a country to allow or
+  block it. **Exceptions** are shown too: addresses in a blocked country that a rule placed above the
+  GeoIP block lets in anyway
+- **Traffic per device**, top talkers and a live "who talks to whom" flow chart
+- **Devices** from DHCP with names, maker and new-device detection, their live connections (close one
+  with a click), **pause internet** now or on a weekly schedule, **watched devices** that notify you
+  when they go offline or come back, and a **sinkhole** per device: traffic to chosen addresses,
+  networks or names goes to a fake server in fwdash instead
+- **New devices held back** (off by default): on the networks you choose, a device that was never seen
+  before has no internet until you approve it, on the page or from your phone
+- **New behaviour**: after 3 days of learning what each device normally does, a device that uses a
+  new network (AS) or service is noted in its details and, if you want, notified; a new country
+  already after 24 hours
+- **DNS per device** (from up to three AdGuard Home servers, or the Unbound query log): the names each
+  device looks up, and devices that skip your DNS
+- **Open to the internet**: port forwards and WAN rules that let traffic in
+- **OPNsense itself**: gateways with delay and loss history, CPU, memory, states, interface errors,
+  DHCP pools, temperature, services (with restart), certificates, logins
+- **Updates and known vulnerabilities**: fwdash makes OPNsense look for updates every hour and lists
+  what a waiting update changes. Every 6 hours it runs OPNsense's security audit and shows each
+  vulnerable package with its CVEs, and whether the waiting update brings a newer version
+- **Configuration history**: a copy each time the configuration changes (up to 400 days, secrets not
+  stored). Click a change to see what it changed, or compare any two versions. Changes to rules, port
+  forwards, aliases, users, admin access, intrusion detection or WireGuard get their own urgent alert
+- **WireGuard** peers, **CrowdSec** bans (with unban), **Zenarmor** and firewall **rule usage**
+- **Data used per month** per device, with an optional limit. It counts internet traffic only
+- **Checks itself**: once a day fwdash asks [OSV.dev](https://osv.dev) whether its Go version or the
+  libraries built into it have known vulnerabilities. Only their names and versions are sent
+- **Connection watch**: an alert when OPNsense or an AdGuard Home server has not answered for
+  5 minutes, and one when it is back. When it cannot be reached, the page says why
+- **Notifications** to Microsoft Teams, ntfy, Telegram or Discord, with quiet hours, a weekly summary,
+  your own alert rules and one page for all their settings
+- **Full view** of each tile (the button in its corner): its own period, filters, every row with
+  sorting and paging, charts you can zoom by dragging, and an export as HTML (prints to PDF), CSV or
+  text. **Export** in the header makes one report of any panels
 
-## Screenshots
+## What it changes on OPNsense
 
-| | |
+Looking at the page changes nothing on your firewall. These buttons do. Each asks first, and says what
+it will add the first time:
+
+| Button | What fwdash adds or changes on OPNsense |
 |---|---|
-| ![Full view of the world map with blocks and threats](docs/screenshots/full-map.png) | ![Full view of the threats with the export menu](docs/screenshots/full-threats.png) |
-| **Full view** of any panel · time range, threat signs by level, zoom in to cities | **Reports** · export a full view as HTML, CSV or text |
-| ![World map with GeoIP allow/block](docs/screenshots/map.png) | ![Live firewall log](docs/screenshots/firewall-log.png) |
-| **World map** · click a country to allow or block it | **Live firewall log** · filter by action, interface or text |
-| ![Traffic per device and Suricata threats](docs/screenshots/traffic-threats.png) | ![Who talks to whom](docs/screenshots/flows.png) |
-| **Traffic per device** and **Suricata threats** | **Who talks to whom** · live flows from devices to remote hosts |
-| ![Device details](docs/screenshots/device.png) | ![Exposure, logins and certificates](docs/screenshots/exposure-security.png) |
-| **Device details** · pause internet, live connections | **Exposure**, **logins** and **certificates** |
-| ![Connection quality and OPNsense health](docs/screenshots/health.png) | <img src="docs/screenshots/phone.png" alt="Phone view" width="260"> |
-| **Connection quality**, OPNsense **updates** and **known vulnerabilities** | **Phone** · installable as a home-screen app |
+| Block an address | the alias `fwdash_blocklist` and a block rule at the top of WAN |
+| Allow or block a country | the content of the GeoIP alias you already use |
+| Pause internet, schedules, hold back new devices | the aliases `fwdash_paused` and `fwdash_lan_nets` and one block rule on your inside interfaces |
+| Sinkhole | two aliases and two port forwards per device, one outbound NAT rule and one pass rule |
+| Unban, start or restart a service, close a connection | only that |
+
+By itself, fwdash only starts OPNsense's update check (every hour) and security audit (every 6 hours),
+which install nothing, starts and ends the pauses you planned, and keeps the addresses of sinkholed
+names up to date. When you switch on holding back new devices, it also adds each new device to
+`fwdash_paused`.
 
 ## Requirements
 
-- OPNsense 24.1 or newer (firewall rules made in the new "Rules [new]" editor are visible to the API)
+- OPNsense 24.1 or newer (rules made in the new "Rules [new]" editor are visible to the API)
 - Docker with Compose
-- Optional, each enables its own section: Suricata (Intrusion Detection), Kea DHCP, WireGuard,
-  CrowdSec plugin, Zenarmor, ACME client plugin, Unbound query logging
+- Optional, each enables its own part: Suricata (Intrusion Detection), Kea DHCP, WireGuard, CrowdSec
+  plugin, Zenarmor, ACME client plugin, Unbound query logging
 
 ## Setup
 
 ### 1. API user in OPNsense
 
-System > Access > Users: add a user (for example `fwdash`), give it the privileges below,
-then create an **API key** for it (a key and secret file is downloaded).
+System > Access > Users: add a user (for example `fwdash`), give it the privileges below, then create
+an **API key** for it. OPNsense downloads a file with the key and the secret.
 
-Read access used by the dashboard:
-- Diagnostics: Firewall Live View / Log, Traffic, System activity / health, Interface statistics
+To read:
+- Diagnostics: Firewall Live View / Log, Traffic, System activity / health, Interface statistics,
+  Configuration History
 - Status: DHCP leases, Gateways, Services
 - Services: Intrusion Detection, Unbound, Kea DHCP
-- VPN: WireGuard, System: Firmware, Configuration history, Certificates
+- VPN: WireGuard, System: Firmware, Certificates
 - (plugins) CrowdSec, Zenarmor, ACME client
+- for *Why is this blocked?*: Diagnostics: PF Table IP addresses, Firewall: Groups, Status: Interfaces.
+  Without them more of its answers are "not certain"
 
-System: Firmware also lets fwdash start OPNsense's update check and security audit; neither
-installs anything.
+System: Firmware also lets fwdash start OPNsense's update check and security audit; neither installs
+anything.
 
-Needed for the actions (Block IP, pause internet, GeoIP edit, unban, service restart,
-closing connections): Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,
+For the buttons: Firewall: Alias: Edit, Firewall: Rules: Edit, Diagnostics: Firewall states,
 Services: restart, CrowdSec decisions. The sinkhole also needs Firewall: NAT: Port Forward and
 Firewall: NAT: Outbound.
 
 OPNsense has no read-only privilege for aliases and rules, so "Edit" is needed even just to read them.
-Every action that changes the firewall asks for confirmation in the UI first.
+Without it, the page has no blocked countries, rule usage or WAN rules, and the buttons for blocking,
+pausing and the sinkhole do not work.
 
-Make sure the rules you want to see in the live log have **Log** enabled.
+Make sure the rules you want to see in the live log have **Log** ticked.
 
-### 2. Run it
+### 2. Store the address, key and secret
 
-A ready-made image for amd64 and arm64 is published as `ghcr.io/tomfriart/opnsense-fwdash`
-(`latest`, or a version such as `1.2`).
+They give access to your firewall, so keep them out of the project folder (which may be synced by
+OneDrive or end up in git) and out of the container's environment (`docker inspect` shows it).
+
+Put each value in its own file, with nothing else in it: `opnsense_url`, `opnsense_key`,
+`opnsense_secret`, `web_user`, `web_password` and `tls_cert_password`.
+
+**Windows**: put them in `%USERPROFILE%\.fwdash-opnsense`, where the example compose file looks.
+
+**Linux**: put them for example in `/etc/fwdash/`, and set those paths under
+`secrets:` in `docker-compose.yml`. The container runs as user 65532, so give it the files:
 
 ```sh
-mkdir fwdash && cd fwdash
-curl -fsSLo docker-compose.yml https://raw.githubusercontent.com/tomfriart/opnsense-fwdash/main/docker-compose.example.yml
-# edit docker-compose.yml: OPNSENSE_URL, OPNSENSE_KEY, OPNSENSE_SECRET, TZ
-chmod 600 docker-compose.yml   # it contains your API secret
-mkdir -p data && sudo chown 65532:65532 data   # the container runs as user 65532, not root
+sudo chown 65532 /etc/fwdash/* && sudo chmod 400 /etc/fwdash/*
+```
+
+Docker refuses to start when a file under `secrets:` does not exist. Remove what you do not use in
+three places: the list of the service, its `..._FILE` line, and `secrets:` at the bottom.
+
+### 3. Run it
+
+```sh
+cp docker-compose.example.yml docker-compose.yml
+# edit docker-compose.yml: WEB_HOSTNAME, TLS_CERT_FILE, TZ
+docker compose pull
+docker compose run --rm fwdash probe
 docker compose up -d
 ```
 
-To build it yourself instead: clone this repository, copy `docker-compose.example.yml` to
-`docker-compose.yml`, switch it to `build: .` as described in the file, and run
-`docker compose up -d --build`.
+`probe` only reads. It shows the fingerprint of OPNsense's certificate, for
+`OPNSENSE_TLS_FINGERPRINT`, and per part whether the API user can read it, with the missing privilege.
+It prints no addresses or names from your network.
 
-Open `http://<docker-host>:8084`.
+Open `https://<WEB_HOSTNAME>:8084`. With fwdash's own self-signed certificate the browser warns.
+
+**Coming from version 1?** Its database works here, history included. The page now uses HTTPS unless you
+set `TLS_DISABLE: "true"`, which keeps it on `http://` as before. Stop the old
+container, copy its `data` folder, and use the copy: replace `fwdash-data:/data` with `./data:/data`
+in `docker-compose.yml`. On Linux it must belong to user 65532 (`sudo chown -R 65532:65532 data`).
+Keep the old folder until you are happy with version 2; to go back, use it with the image
+`ghcr.io/tomfriart/opnsense-fwdash:1.1.1`. To run both next to each other, give one another
+`container_name` and change the left side of its `"8084:8080"`.
+
+### 4. Notifications (optional)
+
+Open **Settings** (the button next to the bell). Under **Sending**, fill in one or more:
+
+- **Microsoft Teams**: open the channel's **⋯** menu > **Workflows** > **Send webhook alerts to a
+  channel**, and copy the address it shows
+- **ntfy**: the address of a topic with a long name that nobody can guess, and an access token
+  (`tk_…`) if your server asks for one. Fill in the address your phone opens fwdash by, such as
+  `http://192.168.1.2:8084`, and the notifications get buttons: block the sender, or approve or pause a
+  new device. Each works once, for a day, and only where the phone can reach fwdash (at home or over your
+  VPN). They need no password, so keep the topic secret. A name instead of an IP address must be in
+  `ALLOWED_HOSTS`, and with HTTPS the phone must trust the certificate
+- **Telegram**: the token of your bot and the chat to send to
+- **Discord**: the address of a webhook of your channel
+
+**Save**, then **Send a test**. These addresses are like passwords: the page shows a saved one only as
+dots. The same page sets what to notify and from which limits, quiet hours, your own alert rules, the
+watched devices and the muted signatures. If fwdash needs a proxy to reach the internet, set
+`HTTPS_PROXY` on the container.
+
+A message that a channel does not take is kept and tried again for a day, also after a restart. It then
+says when it happened. Notifications held back by the quiet hours are only listed under the bell.
+
+### 5. New devices and address reputation (optional)
+
+Both are off until you set them up in **Settings**.
+
+- **New devices**: switch it on and choose the networks. Everything fwdash knows at that moment is
+  approved. It uses the rule of *Pause internet*, so only the networks in that rule can be chosen, and a
+  waiting device still reaches your own networks. A server or container that makes up a new MAC address
+  at each start is recognised when it has a fixed address, nothing else changed, and OPNsense's Kea
+  gives out the addresses on that network; otherwise list it under *Never hold these back*. IPv4 only.
+  Switch it off before you go back to a version older than 2.1: that one does not know the devices
+  that wait, and they would stay without internet
+- **Address reputation**: the API key of a free [AbuseIPDB](https://www.abuseipdb.com) account. fwdash
+  then sends the public addresses you open to AbuseIPDB, keeps each answer for a day, and never shows the
+  key again. *Remove the account* deletes the key and the answers. Without a key nothing is sent
 
 ## Settings
 
+Every variable marked with * can also be read from a file, by adding `_FILE` to its name (a Docker
+secret). Use one or the other, not both.
+
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPNSENSE_URL` | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan`. Without `http(s)://` fwdash uses HTTPS. `OPNSENSE_HOST` is accepted as an older name for the same setting |
-| `OPNSENSE_KEY` / `OPNSENSE_SECRET` | (required) | API key and secret |
-| `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts a self-signed certificate (OPNsense's own certificate usually is). It also applies to the AdGuard Home servers |
-| `RETENTION_DAYS` | `7` | full detail kept for log, alerts and traffic. Hourly totals (30 d and 1 y views) are kept 400 days, monthly totals 13 months. `0` or an invalid value means `7` |
-| `ADGUARD_URL` | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`: per-device domains and "new today". Empty: fwdash reads the Unbound query log of OPNsense instead (if Unbound's query logging is on) |
-| `ADGUARD_USER` / `ADGUARD_PASSWORD` | (empty) | the AdGuard Home login |
-| `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD`, for devices that use a second DNS server. Each is optional and read on its own; a query one server passes on to another is counted once, for the device that asked |
-| `SINK` | (empty) | turns on the **sinkhole**: `<docker host IPv4>:<port>`, e.g. `192.168.1.2:8085`, with that port mapped for TCP and UDP in `ports:` (`"8085:8085/tcp"` and `"8085:8085/udp"`). See "Good to know" |
+| `OPNSENSE_URL` * | (required) | `192.168.1.1`, `192.168.1.1:442` or `https://fw.example.lan`. Without `http(s)://` fwdash uses HTTPS. `OPNSENSE_HOST` is an older name for the same setting |
+| `OPNSENSE_KEY` *, `OPNSENSE_SECRET` * | (required) | API key and secret |
+| `OPNSENSE_TLS_FINGERPRINT` | (empty) | SHA-256 of OPNsense's certificate: only that certificate is trusted, so a self-signed one is safe to use. `docker compose run --rm fwdash probe` shows it; compare it with OPNsense before you use it |
+| `OPNSENSE_INSECURE_TLS` | `false` | `true` accepts any certificate, so someone in between could read the key. Not needed with a fingerprint. It also applies to the AdGuard Home servers |
+| `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel |
+| `ADGUARD_URL` *, `ADGUARD_USER` *, `ADGUARD_PASSWORD` * | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`. Empty: fwdash reads the Unbound query log instead, if that is on |
+| `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD` |
+| `SINK` | (empty) | turns on the sinkhole: `<docker host IPv4>:<port>`, e.g. `192.168.1.2:8085`, with that port mapped for TCP and UDP in `ports:` |
+| `WEB_USER` *, `WEB_PASSWORD` * | (empty) | user name and password asked before anything is served (use it with HTTPS). Set both or neither. The container health check and the buttons in notifications are exempt |
+| `LOCKOUT_MINUTES` | `5` | after 5 wrong passwords an address is locked out this many minutes (1-1440) |
+| `LOCKOUT_DISABLED` | `false` | `true` = never lock anyone out |
+| `WEB_HOSTNAME` | (empty) | the name you open fwdash by; put in the self-signed certificate, and checked against your own certificate at start-up |
+| `ALLOWED_HOSTS` | (empty) | other host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
+| `TLS_CERT_FILE` | (empty) | HTTPS with your own certificate: name of a `.pfx` (PKCS#12) file in the `ssl` folder next to the compose file. A replaced file is loaded within a minute; TLS 1.3 only. When it is empty, missing or cannot be opened, fwdash uses a self-signed certificate it makes itself. An expired certificate stays in use. fwdash notifies you of these, and 14 days before the certificate expires |
+| `TLS_CERT_PASSWORD` * | (empty) | the password of the `.pfx` file |
+| `TLS_DISABLE` | `false` | `true` = plain HTTP |
+| `WEB_ALLOW`, `WEB_ALLOW_ENABLED` | (empty), `false` | who may open fwdash: addresses or CIDR ranges, comma separated, enforced when the second is `true` |
+| `RETENTION_DAYS` | `7` | full detail kept for log, low threats and traffic. High and medium threats (the newest 20,000 of each) and hourly totals (30 d and 1 y) are kept 400 days, monthly totals 13 months |
+| `BACKUP_KEEP` | `3` | daily database copies kept in `/data/backups`; `0` turns them off |
+| `GEO_CITY` | `true` | `false` skips the DB-IP city database (about 130 MB, downloaded monthly) used to place blocks by town on the zoomed-in map |
+| `SELF_VULN_CHECK` | `true` | `false` stops the daily check of fwdash's own Go version and libraries at OSV.dev |
 | `TZ` | UTC | time zone, e.g. `Europe/Brussels`: for quiet hours, schedules, day and month totals and reports |
-| `HTTP_PORT` | `8080` | port inside the container. Change the left side of `ports:` in `docker-compose.yml` to use another port on the host |
-| `ALLOWED_HOSTS` | (empty) | host names you open fwdash with, comma separated, e.g. `fwdash.home.lan`. IP addresses and `localhost` always work. Any other name gets an error page: this stops a web page from reaching fwdash through a DNS name it controls (DNS rebinding) |
-| `SELF_VULN_CHECK` | `true` | `false` stops fwdash from checking itself at OSV.dev |
-| `DATA_DIR` | `/data` | folder inside the container for the database, configuration backups and the GeoIP files. Mount a volume there |
-| `STATIC_DIR` | `/static` | folder inside the container with the web page. Only for development: mount `./static` there to try changes without a rebuild |
-| `TRUSTED_PROXIES` | (empty) | addresses or networks of your own reverse proxies, comma separated, whose `X-Forwarded-For` header names the real sender of a threat. Empty: any address on a WireGuard or OpenVPN tunnel (a VPS that forwards to you). Other devices could put any address in that header, so it is not trusted from them |
-
-Notification channels, alert rules and quiet hours are set in the web UI (bell icon).
+| `HTTP_PORT` | `8080` | port inside the container. To use another port on the host, change the left side of `ports:` |
 
 ## Good to know
 
-- **Pause internet** creates, on first use and after you confirm, two aliases
-  (`fwdash_paused`, `fwdash_lan_nets`) and one block rule on your inside interfaces.
-  Schedules use the same alias; fwdash adds and removes the device at the set times, so it
-  must be running for a schedule to start or end.
-- **Sinkhole** (with `SINK` set): per device, a list of IPv4 addresses, networks and domains.
-  Traffic from the device to them (TCP and UDP on any port, and ping) is redirected to fwdash's
-  fake server: TCP connections are accepted (plain HTTP gets an empty `200 OK`), UDP is
-  dropped quietly. HTTPS connects but never completes (no certificate is sent); most devices treat
-  that as a server problem and retry. On first use for a device, after you confirm, fwdash creates an alias
-  `fwdash_sink_<ip>` (addresses and networks) with `fwdash_sink_<ip>_dns` (domains) inside it and
-  two port forwards for that device, and once one outbound NAT rule
-  (the way back for devices on the same network as the docker host; outbound NAT must be on
-  hybrid or manual) and one pass rule, `fwdash: sinkhole quiet return path`, that lets that
-  traffic out without logging it (OPNsense would otherwise log every packet through its
-  "let out anything from firewall host itself" rule). Whether a device's redirected traffic shows
-  in the firewall log is a checkbox in its sinkhole section, set at setup and changeable later
-  (off by default). Removing the device's last destination deletes its objects again, and the
-  shared rules go with the last device. A domain is
-  resolved by OPNsense, and with AdGuard Home fwdash also adds the addresses the device itself
-  was given for the domain and its subdomains. Large services share addresses, so other sites
-  on the same address are sinkholed too for that device.
-- A watched device counts as offline when it has left the firewall ARP table for 3 minutes.
-  OPNsense keeps an idle device there for up to 20 minutes, so the alert can take that long.
-- **Block this IP** adds addresses to an alias `fwdash_blocklist`. On first use, after you
-  confirm, fwdash creates that alias and a block rule at the top of WAN that uses it
-  ("fwdash: blocked addresses"). If you made the alias yourself, fwdash only changes its content.
+- **Applying a change** on OPNsense applies everything that is waiting there. If someone left changes
+  unapplied, a button of fwdash that adds a rule or alias applies those too.
+- **Pause internet** blocks the device by its IPv4 address: on a network that also hands out IPv6
+  addresses it could still reach the internet. fwdash must be running for a schedule to start or end.
+- **Sinkhole**: traffic from the device to the chosen addresses (TCP and UDP on any port, and ping) is
+  redirected to fwdash's fake server. Plain HTTP gets an empty `200 OK`; HTTPS connects but never
+  finishes, as no certificate is sent. Outbound NAT must be on hybrid or manual. Large services share
+  addresses, so other sites on the same address are sinkholed too for that device. Taking out the last
+  address of a device deletes what was made for it.
+- A watched device counts as offline when it has left the firewall's ARP table for 3 minutes. OPNsense
+  keeps an idle device there for up to 20 minutes, so the alert can take that long.
 - DHCP names come from **Kea**; with ISC DHCP devices are still found through ARP, without names.
-- The internet speed and the exposure view use the interface OPNsense calls WAN, whatever its
-  description. The WAN status and WAN-down alert use the gateways with "WAN" in their name (the
-  defaults are `WAN_DHCP`, `WAN_PPPOE` and so on). With more than one internet connection only that
-  first WAN is counted.
-- A network port's counters include the VLANs on it. fwdash takes the traffic of the VLAN
-  interfaces you assigned off their port, so a VLAN on the WAN port is not counted as internet
-  traffic. VLANs that are not assigned to an interface cannot be measured and stay included.
-- The security audit is the one in OPNsense under System > Firmware > Run an audit > Security.
-  A package marked "update → version" gets that newer version from the pending OPNsense update;
-  that usually fixes the advisory, but the audit itself does not say so. Run the audit again after
-  updating (or wait for fwdash's next one) to be sure.
-- The page has no login. Run it on a trusted network only, or put it behind a reverse proxy
-  with authentication.
-- Other websites open in your browser cannot use fwdash: requests from another site and requests
-  for an unknown host name (DNS rebinding) are refused. Opening fwdash by a name instead of its IP
-  needs that name in `ALLOWED_HOSTS`.
-- **Pause internet** blocks the device by its IPv4 address. On a network that also hands out IPv6
-  addresses to devices, a paused device could still reach the internet over IPv6.
-- IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly into the data volume.
-  World map from [world-atlas](https://github.com/topojson/world-atlas) (ISC, Natural Earth data).
-- Single events (firewall log, threats, flows, gateway measurements) are kept for
-  `RETENTION_DAYS` (7). A full view or report reaching further back shows hourly and daily totals
-  for that part and says so. An HTML report shows up to 5,000 rows per table; its CSV has them all.
-- One container per firewall: each has its own data folder and port.
-- A copy of fwdash's database is made daily in `backups/` in the data folder (the newest three are
-  kept), and once more before an update changes its tables. To go back: stop fwdash, copy a backup
-  over `fwdash.db`, delete `fwdash.db-wal` and `fwdash.db-shm`, start it again.
-- The configuration copies are in `configs/` in the data folder. Passwords, keys and certificates
-  are replaced by a short fingerprint before saving, so a change to them is still noticed. Settings
-  stored as a name/value pair (like the abuse.ch key) are hidden the same way unless the name is
-  known to be harmless (an interval, a port, a mode…). The API
-  user needs the **Diagnostics: Configuration History** privilege to download the configuration.
+- The internet speed and the open ports use the interface OPNsense calls WAN, whatever its
+  description. The WAN status and WAN-down alert use the gateways with "WAN" in their name.
+- A network port's counters include the VLANs on it. fwdash takes the traffic of the VLAN interfaces
+  you assigned off their port. VLANs that are not assigned cannot be measured and stay included.
+- The security audit is the one under System > Firmware > Run an audit > Security. "Update ready" means
+  the waiting update brings a newer version; that usually fixes it, but only the next audit is sure.
+- **After a power cut** fwdash is often up before OPNsense. It then tries again after 15 seconds, and
+  a little longer each time, until OPNsense answers.
+- **Long periods**: over 6 hours, charts and totals come from hourly totals, so a month or a year opens
+  at once. Single events are kept for `RETENTION_DAYS`, high and medium threats for 400 days. In those totals, "allowed" also counts what
+  OPNsense itself sent.
+- **Who may open fwdash** (`WEB_ALLOW`): checks the address of each connection; `X-Forwarded-For` is
+  ignored, as any client can send it. **Docker Desktop (Windows / Mac) hides the visitor's address**,
+  so the list locks everyone out there. Limit access with the Windows firewall instead.
+- Without `WEB_USER` and `WEB_PASSWORD` the page has no login, and everyone who can open it can use the
+  buttons. Set them.
+- Other websites open in your browser cannot use fwdash: requests from another site and requests for an
+  unknown host name (DNS rebinding) are refused. The browser gets a strict Content-Security-Policy.
+- The container runs as an unprivileged user with a read-only filesystem, no Linux capabilities and
+  `no-new-privileges`. `docker ps` shows `healthy` or `unhealthy`.
+- **Database copies** are made daily in `/data/backups`. To go back: stop fwdash, copy one over
+  `fwdash.db`, delete `fwdash.db-wal` and `fwdash.db-shm`, start it again.
+- **Configuration copies** are in `/data/configs`. Passwords, keys and certificates are replaced by a
+  short fingerprint before saving, so a change to them is still noticed.
+- IP geolocation by [DB-IP](https://db-ip.com) (CC BY 4.0), downloaded monthly. It places an address
+  where it is registered, often its provider's town, not where the sender is.
+- One container per firewall: each has its own data and port.
 
 ## Development
 
@@ -237,15 +297,17 @@ cd go
 go test ./...      # parsers are tested against anonymised OPNsense API samples in testdata/
 ```
 
-With the `./static` folder mounted (see `docker-compose.example.yml`), changes in `static/` are live
-after a browser reload; Go changes need `docker compose up -d --build`. Every push runs the tests and
-the JavaScript lint on GitHub, and builds the Docker image. A version tag such as `v1.2.0`
-publishes the image as `1.2.0`, `1.2` and `latest`, so `latest` is always the newest version.
-Every week (and when the Go code changes) `govulncheck` checks the code and the program in the
-published `latest` image for known vulnerabilities in code fwdash calls; a failed run means a new
-release is due.
+The page is plain JavaScript in `static/js/` (no build step, no libraries): `main.js` starts it,
+`grid.js` is the layout, `panels*.js` are the tiles, `full.js` the full views, `drawers.js` the side
+panels, `actions.js` what can be changed on OPNsense, `charts.js` and `map.js` draw. The
+Content-Security-Policy forbids inline scripts and styles and turning text into HTML; a test checks the
+page files for it. The map is drawn by `go/mapgen` (`cd go && go run ./mapgen`).
+
+To run your own build, use `build: .` in `docker-compose.yml` (see the example). With `./static` mounted,
+changes there are live after a browser reload; Go changes need `docker compose up -d --build`.
 
 ## License
 
-[MIT](LICENSE). Bundled data keeps its own licence: IP geolocation by DB-IP (CC BY 4.0, downloaded at runtime)
-and the world map from world-atlas (ISC, Natural Earth data).
+[MIT](LICENSE). Bundled data keeps its own licence: IP geolocation by DB-IP
+(CC BY 4.0, downloaded at runtime) and the world map from Natural Earth (public domain), by way of
+[world-atlas](https://github.com/topojson/world-atlas) (ISC).

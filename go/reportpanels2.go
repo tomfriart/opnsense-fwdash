@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -111,13 +112,34 @@ func buildRules(ctx context.Context, a *App, q *Query, r *Report) error {
 
 // ---------- CrowdSec ----------
 
+var knownScenarios = map[string]string{
+	"pf-scan-multi_ports": "Port scan", "http-probing": "Looks for weak pages", "http-crawl-non_statics": "Crawls the website",
+	"http-bad-user-agent": "Known attack tool", "http-sensitive-files": "Looks for private files", "http-path-traversal-probing": "Looks for private files",
+}
+
+var (
+	scenarioBF  = regexp.MustCompile(`^(.+?)(-slow)?-bf(_user-enum)?$`)
+	scenarioCVE = regexp.MustCompile(`(?i)cve-(\d{4}-\d+)`)
+)
+
+// prettyScenario says in words what a CrowdSec scenario found. The tile on the
+// page does the same (plain in panels-security.js).
 func prettyScenario(s string) string {
 	if i := strings.LastIndexByte(s, '/'); i >= 0 {
 		s = s[i+1:]
 	}
-	s = strings.NewReplacer("-", " ", "_", " ").Replace(s)
-	if s == "" {
-		return "?"
+	if w := knownScenarios[s]; w != "" {
+		return w
+	}
+	words := strings.NewReplacer("-", " ", "_", " ")
+	if m := scenarioBF.FindStringSubmatch(s); m != nil {
+		return "Guesses passwords, " + strings.ToUpper(words.Replace(m[1]))
+	}
+	if m := scenarioCVE.FindStringSubmatch(s); m != nil {
+		return "Tries CVE-" + m[1]
+	}
+	if s = words.Replace(s); s == "" {
+		return "Unknown"
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
 }

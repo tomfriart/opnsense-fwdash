@@ -4,8 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -44,6 +48,32 @@ func NewOPN(base, key, secret string, insecure bool) *OPN {
 		hc:     &http.Client{Transport: tr, Timeout: 45 * time.Second},
 		sc:     &http.Client{Transport: tr},
 	}
+}
+
+// PinCert makes the client accept only a server certificate with this SHA-256
+// fingerprint (hex, colons and case ignored), whoever signed it. This is how a
+// self-signed OPNsense certificate is trusted safely: OPNSENSE_INSECURE_TLS alone
+// accepts any certificate, so anyone in the path could read the API key and secret.
+func (o *OPN) PinCert(fp string) error {
+	want := strings.ToLower(strings.NewReplacer(":", "", " ", "", "-", "").Replace(strings.TrimSpace(fp)))
+	if b, err := hex.DecodeString(want); err != nil || len(b) != sha256.Size {
+		return fmt.Errorf("OPNSENSE_TLS_FINGERPRINT must be a SHA-256 fingerprint (64 hex digits)")
+	}
+	tr := o.hc.Transport.(*http.Transport)
+	tr.TLSClientConfig = &tls.Config{
+		InsecureSkipVerify: true, // the chain is replaced by the fingerprint check below
+		VerifyPeerCertificate: func(raw [][]byte, _ [][]*x509.Certificate) error {
+			if len(raw) == 0 {
+				return errors.New("no certificate")
+			}
+			got := sha256.Sum256(raw[0])
+			if hex.EncodeToString(got[:]) != want {
+				return fmt.Errorf("the certificate of OPNsense changed (SHA-256 %s), not the pinned one: if that is expected, update OPNSENSE_TLS_FINGERPRINT", hex.EncodeToString(got[:]))
+			}
+			return nil
+		},
+	}
+	return nil
 }
 
 func (o *OPN) do(ctx context.Context, c *http.Client, method, path string, body any) (*http.Response, error) {

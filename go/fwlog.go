@@ -21,9 +21,7 @@ func (a *App) onFw(b []byte) {
 		} else {
 			ev.CC = a.geo.Lookup(r).CC
 		}
-		if l, ok := a.geo.Locate(r); ok {
-			ev.Lat, ev.Lon = l.Lat, l.Lon
-		}
+		ev.LL = a.geo.latLon(r)
 	} else {
 		ev.CC = "LAN"
 	}

@@ -353,7 +353,13 @@ func TestSinkSetupChecksDestFirst(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=10.20.0.50&dest=example.com", nil))
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deviceIf":"opt2"`) {
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deviceIf":"opt2"`) { // no name known yet
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	a.ifkeys = map[string]string{"lan": "LAN", "opt2": "IOT"} // people know it by the name they gave it
+	w = httptest.NewRecorder()
+	a.handleSinkSetup(w, httptest.NewRequest("GET", "/api/sinkhole/setup?ip=10.20.0.50&dest=example.com", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"deviceIf":"IOT"`) || !strings.Contains(w.Body.String(), `"sinkIf":"LAN"`) {
 		t.Fatalf("%d %s", w.Code, w.Body)
 	}
 }

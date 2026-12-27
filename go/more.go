@@ -27,6 +27,8 @@ type More struct {
 	SchedSkip map[string]int64      `json:"schedSkip"` // schedule id -> allowed until (ms), "allow until it ends"
 	Sinkhole  map[string][]SinkDest `json:"sinkhole"`  // device ip -> destinations sent to the sink
 	SinkLog   map[string]bool       `json:"sinkLog"`   // device ip -> its redirected traffic is logged
+	Held      map[string]Held       `json:"held"`      // mac -> a new device that waits for approval
+	RepOn     bool                  `json:"repOn"`     // an AbuseIPDB key is set
 	Prefs     Prefs                 `json:"prefs"`     // page choices shared by every browser
 }
 
@@ -69,6 +71,8 @@ func (a *App) loadMore() {
 	if m.SinkLog == nil {
 		m.SinkLog = map[string]bool{}
 	}
+	a.loadHeld()
+	m.RepOn = a.st.Setting(repKey) != ""
 	m.Prefs = Prefs{}
 	json.Unmarshal([]byte(a.st.Setting("prefs")), &m.Prefs)
 	a.compileRules()
@@ -105,6 +109,10 @@ func (a *App) sendMore(kind string) {
 		v = m.Sinkhole
 	case "sinkLog":
 		v = m.SinkLog
+	case "held":
+		v = m.Held
+	case "repOn":
+		v = m.RepOn
 	case "prefs":
 		v = m.Prefs
 	}
