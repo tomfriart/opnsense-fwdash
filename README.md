@@ -56,9 +56,10 @@ periods. Coming from version 1? Read [the note about that](#3-run-it) before you
 - **Live, or a period** (1 h, 24 h, 7 d, 30 d, 1 y) for the whole page, and a pause button
 - **Map**: Ctrl + scroll zooms at the pointer (Cmd on a Mac, pinch on a touch screen), drag moves it.
   Live, a red dot pulses where a connection is blocked and slowly fades; a period shows how many per
-  country. Blocked countries are darker, with soft stripes when they have traffic. Hovering a country shows its
-  traffic, connections, last block and rules, refreshed every second. The play button plays back the
-  last 24 hours, or the chosen period, in half a minute
+  country. Blocked countries have soft stripes, grey ones without traffic; **Settings**, **World map**
+  has other marks, such as finer lines or dots. Hovering a country shows its traffic, connections,
+  last block and rules, refreshed every second. The play button plays back the last 24 hours, or the
+  chosen period, in half a minute
 - **Dark and light**, works on a phone, and can be installed there as an app
 
 ## What it shows

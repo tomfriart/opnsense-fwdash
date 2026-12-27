@@ -15,6 +15,7 @@ type Prefs struct {
 	HideRulesOn *bool                  `json:"hideRulesOn,omitempty"` // firewall log leaves out the chosen rules (nil = default, on)
 	HideRules   []string               `json:"hideRules,omitempty"`   // rules whose entries the firewall log hides
 	Layout      map[string]*PageLayout `json:"layout,omitempty"`      // page -> where its panels are; a page not in it has the default
+	MapMarks    string                 `json:"mapMarks,omitempty"`    // how blocked countries look on the map; empty = lines
 	Cards       map[string]CardSets    `json:"cards,omitempty"`       // page -> card -> its own settings; a card not in it has the default ones
 }
 
@@ -139,6 +140,12 @@ func (a *App) handlePrefs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	switch in.MapMarks {
+	case "", "lines", "fine", "wide", "light", "dots": // as in static/js/map.js
+	default:
+		jsonErr(w, 400, "bad map marks")
+		return
+	}
 	for page, l := range in.Layout {
 		if !plainID(page) || l != nil && !l.ok() {
 			jsonErr(w, 400, "bad layout")
@@ -160,6 +167,9 @@ func (a *App) handlePrefs(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.HideRules != nil { // decoded [] is non-nil: clears
 		p.HideRules = in.HideRules
+	}
+	if in.MapMarks != "" {
+		p.MapMarks = in.MapMarks
 	}
 	if in.Layout != nil {
 		all := map[string]*PageLayout{} // a new map: the old one may be on its way to a browser

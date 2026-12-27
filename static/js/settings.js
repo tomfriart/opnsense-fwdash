@@ -1,10 +1,11 @@
 // The settings, a page of its own: where notifications go, what they tell, quiet
 // hours, own alert rules, watched and new devices, muted signatures and AbuseIPDB.
-import { h, ago, plural, cap, icon, state, tag, note, empty, check, link, btn, callout } from './dom.js';
-import { S, api, post, live, changed } from './state.js';
+import { h, s, ago, plural, cap, icon, state, tag, note, empty, check, link, btn, callout } from './dom.js';
+import { S, api, post, live, changed, savePrefs } from './state.js';
 import { sheet, message, sure } from './sheet.js';
 import { pauseReady } from './actions.js';
 import { heldList, waiting } from './held.js';
+import { MARKS, markOf, markPatterns, loadWorld } from './map.js';
 
 // what each notification is, in a few words; urgent ones are also sent in quiet hours
 const TEXT = {
@@ -43,7 +44,7 @@ const GROUPS = [
   ['OPNsense', ['config_change', 'config_drift', 'service_down', 'firmware_update', 'cert_expiry']],
   ['fwdash', ['self_vuln', 'weekly_summary']],
 ];
-const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation' };
+const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation', map: 'World map' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 let P = null, pushed = false; // the open page; pushed: the back button leads to the page behind it
@@ -74,6 +75,15 @@ addEventListener('beforeunload', (e) => { if (P?.dirty()) e.preventDefault(); })
 
 // where to send: these fields are saved and shown again as they are named here
 const FIELDS = ['teamsUrl', 'ntfyUrl', 'ntfyToken', 'fwdashUrl', 'tgToken', 'tgChat', 'discordUrl'];
+
+// a piece of the real map with one kind of marks: France has traffic, Italy has none, Spain is allowed
+const PIECE = ['FR', 'ES', 'PT', 'GB', 'BE', 'LU', 'DE', 'CH', 'IT', 'AT', 'SI', 'HR', 'BA', 'AD', 'MC', 'DZ', 'TN'], BUSY = { FR: '85%', BE: '62%', DE: '48%' };
+function mapPiece(shapes, mark) {
+  const id = 'example-' + mark, no = PIECE.filter((c) => c !== 'ES'), d = (list) => list.map((c) => shapes[c].d).join('');
+  return s('svg', { viewBox: '447 166 58 40', 'aria-hidden': 'true', class: 'few', 'data-marks': mark, css: { '--u': 0.42 } }, s('defs', {}, markPatterns(id, mark, 0.42)),
+    s('g', { class: 'land' }, PIECE.map((c) => s('path', { d: shapes[c].d, 'data-cc': c, class: c === 'ES' ? '' : 'no', css: { '--t': BUSY[c] || '0%' } }))),
+    s('path', { d: d(no.filter((c) => !BUSY[c])), fill: `url(#${id}q)`, class: 'quiet' }), s('path', { d: d(no.filter((c) => BUSY[c])), fill: `url(#${id})` }));
+}
 
 // one switch with what it means, and its own settings while it is on
 function row(sw, k, on, extra, fallback) {
@@ -234,8 +244,22 @@ function page(me, x, rules, first) {
   };
   const loadRep = async () => { try { showRep(await api('/api/reputation')); } catch (e) { repMsg.show(false, e.message); } };
 
+  // ---------- the map: a click on an example is saved at once ----------
+  const looks = h('div', { class: 'samples', role: 'group', 'aria-label': 'Blocked countries' }, empty('Loading…')), lookMsg = message();
+  const mapPane = [h('h3', {}, 'Blocked countries'), note('How a country that your firewall blocks looks on the map. Blue has traffic, grey has none. In the examples Spain is allowed, so it has no marks.'), looks, lookMsg, note('Saved right away, for every device you open fwdash on.')];
+  const drawLooks = () => { const on = markOf(S.more.prefs); small.map.textContent = MARKS[on][0]; for (const b of looks.children) if (b.dataset.look) b.setAttribute('aria-pressed', b.dataset.look === on); };
+  const look = async (k) => {
+    const old = markOf(S.more.prefs);
+    if (k === old) return;
+    lookMsg.className = 'msg';
+    const saving = savePrefs({ mapMarks: k });
+    drawLooks();
+    try { await saving; } catch (e) { if (markOf(S.more.prefs) === k) { S.more.prefs = { ...S.more.prefs, mapMarks: old }; changed('prefs'); } drawLooks(); lookMsg.show(false, 'Not saved: ' + e.message); }
+  };
+  loadWorld().then((w) => { looks.replaceChildren(...Object.entries(MARKS).map(([k, [name]]) => h('button', { type: 'button', 'data-look': k, on: { click: () => look(k) } }, mapPiece(w.shapes, k), h('span', {}, icon('ok', 15), name)))); drawLooks(); }).catch((e) => looks.replaceChildren(empty(e.message)));
+
   // ---------- the page: a list of parts, one part at a time, and one Save for all ----------
-  const panes = Object.fromEntries(Object.entries({ send, events, rules: mine, watch: devices, held: heldPane, muted, rep: repPane }).map(([k, l]) => [k, h('div', { 'data-tab': k }, l)])), small = {}, tabs = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, h('button', { type: 'button', on: { click: () => me.go(k) } }, h('b', {}, t), small[k] = h('small', {}))]));
+  const panes = Object.fromEntries(Object.entries({ send, events, rules: mine, watch: devices, held: heldPane, muted, rep: repPane, map: mapPane }).map(([k, l]) => [k, h('div', { 'data-tab': k }, l)])), small = {}, tabs = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, h('button', { type: 'button', on: { click: () => me.go(k) } }, h('b', {}, t), small[k] = h('small', {}))]));
   const what = h('b', {}), saveB = h('button', { type: 'submit', class: 'btn main' }, 'Save'), undo = btn('Undo', () => load(me, tab)), drop = btn('Close without saving', () => { me.dirty = () => false; me.win.close(); }, { hidden: true }), saveMsg = message(), bar = h('div', { class: 'savebar', hidden: true }, what, saveMsg, h('span', { class: 'gap' }), drop, undo, saveB);
   const form = h('form', { class: 'form', novalidate: true, on: { submit: (e) => { e.preventDefault(); save(); }, input: () => sync(), change: () => sync() } }, Object.values(panes), bar);
   const el = (name) => form.elements[name];
@@ -294,8 +318,9 @@ function page(me, x, rules, first) {
     me.win.body.scrollTop = 0;
   };
   was = now(); wasRules = nowRules();
-  drawWatched(); drawMuted(); sync(); loadHeld(); loadRep();
+  drawWatched(); drawMuted(); drawLooks(); sync(); loadHeld(); loadRep();
   me.go(TABS[first] ? first : using().length ? 'events' : 'send');
   live(form, ['watch', 'devices', 'muted', 'held'], () => { drawWatched(); drawMuted(); sync(); }, { always: true });
+  live(looks, ['prefs'], drawLooks, { always: true });
   return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs)), form)];
 }

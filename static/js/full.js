@@ -4,7 +4,7 @@
 import { h, morph, keep, num, bytes, clock, when, plural, UNIT, icon, state, act, sev, tag, note, empty, seg, legend, key, btn, store, hideTip } from './dom.js';
 import { S, api, onEvent, cname, nameOf, flashOn } from './state.js';
 import { chart, spark, colours } from './charts.js';
-import { worldMap } from './map.js';
+import { worldMap, markOf } from './map.js';
 import { replay } from './replay.js';
 import { sheet } from './sheet.js';
 import { PANELS } from './panels.js';
@@ -116,6 +116,7 @@ function soon() {
   if (soonT || !V || V.tile || !live() || V.paused) return;
   soonT = setTimeout(() => { soonT = 0; if (!V || V.tile || !live() || V.paused) return; if (wait()) soon(); else load(true); }, Math.max(700, last + (V.id === 'map' ? 2000 : 1000) - Date.now()));
 }
+onEvent((kinds) => { if (V?.id === 'map' && V.data && kinds.includes('prefs')) draw(); }); // other marks on the blocked countries
 onEvent((kinds) => { if (V && !V.tile && kinds.some((k) => ON[V.id]?.includes(k))) soon(); });
 const reload = () => { hash(false); load(); };
 const setPeriod = (range, from = 0, to = 0) => { Object.assign(V, { range, from, to, off: {}, asking: false }); remember(); reload(); };
@@ -182,7 +183,7 @@ function mapOf(m, i) {
         for (const d of all) { const g = d.k + !!d.loc; most[g] = Math.max(most[g] || 1, d.n); }
         const outline = {};
         if (on.t) for (const d of all) if (d.k === 't' && !d.loc && d.sev && d.sev !== 'Low') outline[d.cc] = d.sev.toLowerCase();
-        return { share, blocked: new Set((q.blocked || []).filter(Boolean)), outline, labels: on.b && !live(),
+        return { share, blocked: new Set((q.blocked || []).filter(Boolean)), outline, marks: markOf(S.more.prefs), labels: on.b && !live(),
           dots: (z) => all.filter((d) => on[d.k] && !(d.k === 'b' && live()) && (d.loc ? z >= 2 : z < 2 || !loc[d.k])).map((d) => { const x = Math.sqrt(d.n / most[d.k + !!d.loc]); return { k: d.k, cc: d.cc, x: d.x, y: d.y, n: d.n, sev: (d.sev || 'Low').toLowerCase(), r: d.k === 'b' ? (d.loc ? 2.5 : 3.5) + 9 * x : (d.loc ? 6 : 7) + (d.loc ? 5 : 7) * x, data: d }; }).sort((a, b) => (a.k === b.k ? ['low', 'med', 'high'].indexOf(a.sev) - ['low', 'med', 'high'].indexOf(b.sev) || b.n - a.n : a.k < b.k ? -1 : 1)) };
       },
       tip(t) {
@@ -208,7 +209,7 @@ function mapOf(m, i) {
   }
   p.m = m; p.film.name(); if (!p.el.playing && (!live() || v.f.dots === '0')) p.el.still(); p.el.draw();
   const sign = (s, t) => h('span', {}, h('i', { class: 'signkey ' + s }), t);
-  return h('div', { class: 'fmap' }, keep(p.el), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'ramp' }), m.label + ', little to much'), h('span', {}, h('i', { class: 'hatchkey' }), 'Blocked by a GeoIP rule'), h('span', {}, key('var(--block)', 'round'), live() ? 'Just blocked' : 'Blocked connections'), sign('high', 'Threat: high'), sign('med', 'medium'), sign('low', 'low'), h('span', {}, 'Zoom in to see where the addresses are')));
+  return h('div', { class: 'fmap' }, keep(p.el), h('div', { class: 'legend' }, h('span', {}, h('i', { class: 'ramp' }), m.label + ', little to much'), h('span', {}, h('i', { class: 'hatchkey', 'data-marks': markOf(S.more.prefs) }), 'Blocked by a GeoIP rule'), h('span', {}, key('var(--block)', 'round'), live() ? 'Just blocked' : 'Blocked connections'), sign('high', 'Threat: high'), sign('med', 'medium'), sign('low', 'low'), h('span', {}, 'Zoom in to see where the addresses are')));
 }
 const fig = (x) => h('div', { class: 'fig' }, h('span', {}, x.label), h('b', { class: (!/^0\b(?!\.)/.test(x.value) && INK[COLOR[x.color]]) || null }, x.value), x.sub ? h('small', {}, x.sub) : null);
 const section = (x, i) => h('section', { class: 'fsec' + (x.half ? ' half' : ''), 'data-key': i + (x.title || '') },

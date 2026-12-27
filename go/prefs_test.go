@@ -34,3 +34,32 @@ func TestPrefsStoredAndValidated(t *testing.T) {
 		t.Fatalf("partial update %+v", p)
 	}
 }
+
+// How blocked countries look on the map is chosen in the settings: only the
+// known marks are taken, and the other choices stay as they are.
+func TestMapMarksAreKept(t *testing.T) {
+	a, _ := newTestApp(t)
+	post := func(body string) int {
+		rec := httptest.NewRecorder()
+		a.handlePrefs(rec, httptest.NewRequest("POST", "/api/prefs", strings.NewReader(body)))
+		return rec.Code
+	}
+	post(`{"hideRules":["block bots"]}`)
+	for _, m := range []string{"fine", "wide", "light", "dots", "lines"} {
+		if c := post(`{"mapMarks":"` + m + `"}`); c != 200 || a.more.Prefs.MapMarks != m {
+			t.Fatalf("%s: %d, kept %q", m, c, a.more.Prefs.MapMarks)
+		}
+	}
+	post(`{"mapMarks":"dots"}`)
+	for _, bad := range []string{`{"mapMarks":"zebra"}`, `{"mapMarks":7}`} {
+		if c := post(bad); c != 400 {
+			t.Fatalf("%s accepted: %d", bad, c)
+		}
+	}
+	post(`{"hideRulesOn":true}`)
+	a.more.Prefs = Prefs{}
+	a.loadMore()
+	if p := a.more.Prefs; p.MapMarks != "dots" || len(p.HideRules) != 1 {
+		t.Fatalf("after a restart %+v", p)
+	}
+}

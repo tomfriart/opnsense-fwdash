@@ -2,7 +2,7 @@
 import { h, morph, num, compact, bytes, bps, ms, pct, cap, clock, ago, at, time, date, monthName, plural, icon, state, act, tag, note, empty, seg, pick, check, link, btn, key, legend, table, barList, meter, iconBtn } from './dom.js';
 import { S, live, changed, post, isLive, isBlocked, geoRows, geoView, fwRows, hideRules, hideRulesOn, savePrefs, nameOf, isPrivate, cname, lastMinute, flashOn, GW, showGw, loadMonth, streamsDown, rangeText } from './state.js';
 import { chart, flows, colours } from './charts.js';
-import { worldMap } from './map.js';
+import { worldMap, markOf } from './map.js';
 import { replay } from './replay.js';
 import { openIP } from './drawers.js';
 import { showing, limit } from './cards.js';
@@ -152,7 +152,7 @@ const map = {
         const rows = geoRows(v), top = Math.max(0, ...rows.map((g) => g.bytes || 0)), share = {};
         for (const g of rows) if (g.bytes > 0) share[g.cc] = Math.sqrt(g.bytes / top);
         return {
-          share, blocked: new Set(Object.keys(S.places).filter(isBlocked)), selected: S.cc, labels: !isLive(v),
+          share, blocked: new Set(Object.keys(S.places).filter(isBlocked)), selected: S.cc, marks: markOf(S.more.prefs), labels: !isLive(v),
           dots(k) {
             if (isLive(v) || !on('dots')) return []; // live only the pulsing dots, see flashOn
             const towns = byTown(k), src = towns ? v.hist.points.map((p) => [m.place(p.lat, p.lon), p]) : rows.filter((g) => g.blocks > 0).map((g) => [m.centre(g.cc), g]), list = src.filter(([p]) => p), most = Math.max(1, ...list.map(([, g]) => g.blocks));
@@ -173,8 +173,10 @@ const map = {
       },
       onzoom: words,
     });
-    b.append(m, countryBar(), h('div', { class: 'legend', hidden: !on('legend') }, h('span', {}, h('i', { class: 'ramp' }), 'Traffic, little to much'), h('span', {}, h('i', { class: 'hatchkey' }), 'Blocked by a GeoIP rule'), h('span', { hidden: !on('dots') }, key('var(--block)', 'round'), town), threat));
+    const markKey = h('i', { class: 'hatchkey' });
+    b.append(m, countryBar(), h('div', { class: 'legend', hidden: !on('legend') }, h('span', {}, h('i', { class: 'ramp' }), 'Traffic, little to much'), h('span', {}, markKey, 'Blocked by a GeoIP rule'), h('span', { hidden: !on('dots') }, key('var(--block)', 'round'), town), threat));
     const film = replay(m, { query: () => 'range=' + (isLive(v) ? '24h' : v.range), warn: () => on('warn'), label: () => `Play back the ${isLive(v) ? 'last 24 hours' : rangeText(v)}` });
+    live(m, ['prefs'], () => { markKey.dataset.marks = markOf(S.more.prefs); m.draw(); }, { always: true });
     live(m, ['geo', 'blocked', ...v.on, 'filter', 'places'], () => { if (!isLive(v) && !m.playing) m.still(); film.name(); words(m.view().k); m.draw(); });
     live(m, ['second'], m.retip);
     flashOn(m, (cls) => isLive(v) && !S.paused && !m.playing && on(cls || 'dots'));
