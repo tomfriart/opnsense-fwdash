@@ -5,7 +5,7 @@
 --r-panel:24px;--r-in:14px;--r-btn:20px;--bar:72px;
 --bg:#1d2530;--panel:#2a3544;--ink:#e8edf3;--ink2:#afbccb;--line:#3b4859;--line2:#5b6b80;--well:#1e2733;--hover:#ffffff14;
 --accent:#38bdf8;--on-accent:#04263a;--accent-soft:#2b5877;--link:#7dd3fc;--seg-on:#475569;--on-seg:#fff;--tray:#33465a;
---land:#48576a;--land-no:#364252;--traffic:#38bdf8;--hatch:#d79a9038;
+--land:#48576a;--land-no:#364252;--traffic:#38bdf8;
 --block:#ef6a63;--on-block:#2b0502;--block-ink:#ffb1aa;--block-soft:#7a2f30;--on-block-soft:#ffe6e3;
 --warn:#e8a83a;--warn-ink:#f3c56b;--warn-soft:#654d18;--on-warn-soft:#ffebc2;--on-warn:#2c1c00;--ok-ink:#8fd8b0;
 --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--other:#7f8fa3;--allow:var(--s3);
@@ -14,7 +14,7 @@
 [data-theme=light]{color-scheme:light;
 --bg:#c3ccd7;--panel:#dbe2ea;--ink:#18212c;--ink2:#435061;--line:#c4ced9;--line2:#8f9dae;--well:#c8d2dd;--hover:#18212c14;
 --accent:#075985;--on-accent:#fff;--accent-soft:#a5cde6;--link:#075985;--seg-on:#075985;--tray:#b4d3e6;
---land:#b3bfcc;--land-no:#cdd2da;--traffic:#075985;--hatch:#9a6a6e66;
+--land:#b3bfcc;--land-no:#cdd2da;--traffic:#075985;
 --block:#c23a34;--on-block:#fff;--block-ink:#96231d;--block-soft:#eebbb4;--on-block-soft:#400f0b;
 --warn:#a86a00;--warn-ink:#684200;--warn-soft:#ecce8a;--on-warn-soft:#332100;--on-warn:#fff;--ok-ink:#17593a;
 --s1:#1f6fc9;--s2:#d4581c;--s3:#008f74;--s4:#b57c00;--s5:#cf4f8d;--other:#6d7b8c;
@@ -146,9 +146,9 @@ td{padding:7px 14px 7px 0;border-top:1px solid var(--line);vertical-align:top}.n
 .flush{padding:0 0 12px}.flush .legend{padding:8px 18px 0}
 .mapbox{position:relative;min-height:0;min-width:0}.world{width:100%;height:100%;display:block;touch-action:pan-y;user-select:none}
 .land path{fill:color-mix(in oklab,var(--land),var(--traffic) var(--t,0%));stroke:var(--tile,var(--panel));stroke-width:calc(.7px*var(--u,1))}.land [data-cc]{cursor:pointer}
-.land .no{fill:color-mix(in oklab,var(--land-no),var(--traffic) var(--t,0%))}.land [data-cc]:hover{filter:brightness(1.18)}[data-theme=light] .land [data-cc]:hover{filter:brightness(.92)}
+.land .no{fill:color-mix(in oklab,var(--land-no),var(--traffic) calc(var(--t,0%)*.6))}.land [data-cc]:hover{filter:brightness(1.18)}[data-theme=light] .land [data-cc]:hover{filter:brightness(.92)}
 .land .picked{stroke:var(--ink);stroke-width:calc(2px*var(--u,1))}
-.hatch{stroke:var(--hatch);stroke-width:1}.hatch.bold{stroke:var(--tile,var(--panel));stroke-width:3.4}.nohit{pointer-events:none}
+.hatch{stroke:var(--tile,var(--panel));stroke-width:5;stroke-opacity:.18}.zoomed .hatch{stroke-opacity:.1}.nohit{pointer-events:none}
 .outline path{fill:none;stroke-width:calc(1.6px*var(--u,1));stroke:var(--warn)}.outline .high{stroke:var(--block)}
 .dot{fill:var(--block);stroke:var(--tile,var(--panel));stroke-width:calc(2px*var(--u,1));r:calc(var(--r)*1px*var(--m,1)*var(--u,1));opacity:.92;cursor:pointer}
 .dlab{font-size:calc(12px*var(--u,1));font-weight:650;fill:var(--ink);paint-order:stroke;stroke:var(--tile,var(--panel));stroke-width:calc(3px*var(--u,1));transform:translate(calc((var(--r)*1px + 4px)*var(--u,1)),calc(4px*var(--u,1)))}
@@ -168,7 +168,7 @@ td{padding:7px 14px 7px 0;border-top:1px solid var(--line);vertical-align:top}.n
 .zoomed .world{cursor:grab;touch-action:none}.zoomed .world:active{cursor:grabbing}.world:focus-visible{outline-offset:-3px}
 .zoomhint{position:absolute;left:50%;top:50%;translate:-50% -50%;padding:9px 16px;border-radius:var(--r-btn);background:var(--tip);color:var(--on-tip);font-weight:600;pointer-events:none;white-space:nowrap}@media (hover:none){.zoomhint{display:none}}
 .ramp{display:inline-block;width:44px;height:8px;border-radius:9px;margin-right:7px;background:linear-gradient(90deg,var(--land),var(--traffic))}
-.hatchkey{display:inline-block;width:44px;height:8px;border-radius:9px;margin-right:7px;background:repeating-linear-gradient(135deg,var(--tile,var(--panel)) 0 1.6px,transparent 1.6px 4px),linear-gradient(90deg,var(--land-no),var(--traffic))}
+.hatchkey{display:inline-block;width:44px;height:8px;border-radius:9px;margin-right:7px;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--tile,var(--panel)) 30%,transparent) 0 4px,transparent 4px 9px),linear-gradient(90deg,var(--land-no),color-mix(in oklab,var(--land-no),var(--traffic) 60%))}
 .signkey{width:12px;height:11px;margin-right:6px;background:var(--other);clip-path:polygon(50% 0,100% 100%,0 100%)}.signkey.high{background:var(--block)}.signkey.med{background:var(--warn)}
 
 /* ---------- windows over the page ---------- */

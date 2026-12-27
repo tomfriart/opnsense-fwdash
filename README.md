@@ -8,7 +8,42 @@ A live dashboard for an **OPNsense** firewall. It runs as one Docker container a
 Version 2 has a new page with your own layout, HTTPS, a login, Teams notifications and much faster long
 periods. Coming from version 1? Read [the note about that](#3-run-it) before you update.
 
-<sub>The screenshots in `docs/` are still from version 1; the page looks different now.</sub>
+![The Overview board](docs/screenshots/overview.png)
+
+<details>
+<summary>More screenshots</summary>
+
+**Traffic**
+
+![Traffic](docs/screenshots/traffic.png)
+
+**Security**
+
+![Security](docs/screenshots/security.png)
+
+**Devices**
+
+![Devices](docs/screenshots/devices.png)
+
+**OPNsense**
+
+![OPNsense](docs/screenshots/opnsense.png)
+
+**Why is this blocked?**
+
+![Why is this blocked?](docs/screenshots/why.png)
+
+**Light theme**
+
+![Light theme](docs/screenshots/light.png)
+
+**On a phone**
+
+<img src="docs/screenshots/phone.png" alt="On a phone" width="390">
+
+</details>
+
+<sub>Screenshots use made-up data: every name, address and number is an example.</sub>
 
 ## The page
 
@@ -21,7 +56,7 @@ periods. Coming from version 1? Read [the note about that](#3-run-it) before you
 - **Live, or a period** (1 h, 24 h, 7 d, 30 d, 1 y) for the whole page, and a pause button
 - **Map**: Ctrl + scroll zooms at the pointer (Cmd on a Mac, pinch on a touch screen), drag moves it.
   Live, a red dot pulses where a connection is blocked and slowly fades; a period shows how many per
-  country. Blocked countries are striped, bolder with more traffic. Hovering a country shows its
+  country. Blocked countries are darker, with soft stripes when they have traffic. Hovering a country shows its
   traffic, connections, last block and rules, refreshed every second. The play button plays back the
   last 24 hours, or the chosen period, in half a minute
 - **Dark and light**, works on a phone, and can be installed there as an app

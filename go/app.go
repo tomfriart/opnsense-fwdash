@@ -185,7 +185,11 @@ func (a *App) Start(ctx context.Context) {
 	a.alerts = a.queryAlerts(ctx, `ORDER BY ts DESC LIMIT ?`, alertRing)
 	a.refillCounts(ctx, time.Now())
 	go a.notif.Run(ctx)
-	a.loadInterfaces(ctx)
+	// a short wait: OPNsense may be off or still starting, and the page opens only after this.
+	// The poller below asks again at once
+	first, stop := context.WithTimeout(ctx, startWait)
+	a.loadInterfaces(first)
+	stop()
 	a.loadMore()    // before anything is polled: a new device must not slip in ahead of the setting
 	a.knownDNS(nil) // and before the first scan of the state table
 	go a.every(ctx, "interfaces", 10*time.Minute, a.loadInterfaces)
@@ -236,6 +240,9 @@ func (a *App) everyLink(ctx context.Context, name, link string, d time.Duration,
 		}
 	}
 }
+
+// startWait is how long a start waits for the names of the interfaces.
+var startWait = 3 * time.Second
 
 // firstRetry is how soon a poller that never worked yet asks again.
 var firstRetry = 15 * time.Second

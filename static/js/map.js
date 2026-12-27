@@ -1,5 +1,5 @@
-// The world map: countries coloured by traffic, blocked countries striped (bolder
-// with more traffic, or the colour would hide it), dots for blocked connections and
+// The world map: countries coloured by traffic, blocked countries in a calmer colour,
+// with soft stripes when they have traffic, dots for blocked connections and
 // threats, live a pulsing one for each new block. Ctrl + scroll zooms at the pointer, drag to
 // move, pinch on a touch screen, + − 0 on the keyboard; plain scrolling keeps
 // scrolling the page.
@@ -15,10 +15,10 @@ let count = 0;
 // tip(target) gives the hover rows, click(target) acts; a target is { cc } or { dot }
 export function worldMap({ get, tip, click, max = 12, onzoom = () => {}, view0 = null }) {
   const id = 'stripes' + ++count, paths = new Map();
-  const land = s('g', { class: 'land' }), stripes = s('path', { fill: `url(#${id})`, class: 'nohit' }), bars = s('g', { fill: `url(#${id}b)`, class: 'nohit' }), outline = s('g', { class: 'outline nohit' }), dots = s('g', { class: 'dots' }), labels = s('g', { class: 'nohit' });
+  const land = s('g', { class: 'land' }), stripes = s('path', { fill: `url(#${id})`, class: 'nohit' }), outline = s('g', { class: 'outline nohit' }), dots = s('g', { class: 'dots' }), labels = s('g', { class: 'nohit' });
   const pulses = h('div', { class: 'pulses', 'aria-hidden': 'true' }); // a layer of its own: a flash does not redraw the countries
-  const pattern = s('pattern', { id, width: 5, height: 5, patternUnits: 'userSpaceOnUse' }, s('path', { d: 'M0 0V5', class: 'hatch' })), bold = s('pattern', { id: id + 'b', width: 5, height: 5, patternUnits: 'userSpaceOnUse' }, s('path', { d: 'M0 0V5M5 0V5', class: 'hatch bold' }));
-  const svg = s('svg', { class: 'world', viewBox: '0 0 1000 500', role: 'img', tabindex: 0, 'aria-label': 'World map with traffic and blocked countries. Plus, minus and 0 zoom.' }, s('defs', {}, pattern, bold), land, stripes, bars, outline, dots, labels);
+  const pattern = s('pattern', { id, width: 12, height: 12, patternUnits: 'userSpaceOnUse' }, s('path', { d: 'M6 0V12', class: 'hatch' }));
+  const svg = s('svg', { class: 'world', viewBox: '0 0 1000 500', role: 'img', tabindex: 0, 'aria-label': 'World map with traffic and blocked countries. Plus, minus and 0 zoom.' }, s('defs', {}, pattern), land, stripes, outline, dots, labels);
   let W = 1000, H = 500, view = [0, 0, 1000, 500], shapes = null, proj = null, px = 1, k = 1, over = null, hintT = 0, moved = false;
   const spots = new Map();
 
@@ -27,7 +27,7 @@ export function worldMap({ get, tip, click, max = 12, onzoom = () => {}, view0 =
     const w = W / k, t = H / k;
     view = [limit(x, 0, W - w), limit(y, 0, H - t), w, t];
     svg.setAttribute('viewBox', view.map((v) => v.toFixed(2)).join(' '));
-    for (const p of [pattern, bold]) p.setAttribute('patternTransform', `rotate(45) scale(${(1 / k).toFixed(4)})`); // the stripes keep their size
+    pattern.setAttribute('patternTransform', `rotate(45) scale(${(1 / k).toFixed(4)})`); // the stripes keep their size
     box.classList.toggle('zoomed', k > 1.001);
     level.textContent = k > 1.001 ? (k < 10 ? k.toFixed(1) : Math.round(k)) + '×' : '';
     plus.disabled = k >= max - 0.001; minus.disabled = all.disabled = k <= 1.001;
@@ -98,17 +98,16 @@ export function worldMap({ get, tip, click, max = 12, onzoom = () => {}, view0 =
   svg.addEventListener('dblclick', (e) => zoom(e.shiftKey ? 0.5 : 2, ...point(e.clientX, e.clientY)));
 
   // ---------- drawing ----------
-  let drawn = [], data = null, frame = 0, sig = '', blockedSig = '', barSig = '', outSig = '';
+  let drawn = [], data = null, frame = 0, sig = '', blockedSig = '', outSig = '';
   function countries() {
     for (const [cc, p] of paths) {
       const t = data.share[cc] ? (25 + 75 * data.share[cc]).toFixed(0) + '%' : '0%', cls = (data.blocked.has(cc) ? 'no' : '') + (data.selected === cc ? ' picked' : '');
       if (p.t !== t) { p.t = t; p.style.setProperty('--t', t); }
       if (p.c !== cls) { p.c = cls; p.setAttribute('class', cls); }
     }
-    const b = [...data.blocked].join();
-    if (b !== blockedSig) { blockedSig = b; stripes.setAttribute('d', [...data.blocked].map((cc) => shapes[cc]?.d || '').join('') || 'M0 0'); }
-    const busy = [...data.blocked].filter((cc) => data.share[cc] > 0 && shapes[cc]).map((cc) => [cc, (0.45 + 0.4 * data.share[cc]).toFixed(2)]), bs = busy.join();
-    if (bs !== barSig) { barSig = bs; bars.replaceChildren(...busy.map(([cc, o]) => s('path', { d: shapes[cc].d, 'fill-opacity': o }))); }
+    // only where there is traffic: without it, a blocked country is a darker grey
+    const busy = [...data.blocked].filter((cc) => data.share[cc] > 0 && shapes[cc]), b = busy.join();
+    if (b !== blockedSig) { blockedSig = b; stripes.setAttribute('d', busy.map((cc) => shapes[cc].d).join('') || 'M0 0'); }
     const o = JSON.stringify(data.outline || {});
     if (o !== outSig) { outSig = o; outline.replaceChildren(...Object.entries(data.outline || {}).filter(([cc]) => shapes[cc]).map(([cc, lv]) => s('path', { d: shapes[cc].d, class: lv }))); }
   }
