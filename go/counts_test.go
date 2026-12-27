@@ -86,9 +86,18 @@ func TestHistoryCounts(t *testing.T) {
 		}
 		return o.Counts
 	}
-	c := get("24h") // steps of an hour
-	if len(c) != 4 || c[0].Block != 2 || c[0].Pass != 0 {
+	if c := get("24h"); len(c) < 3 || c[0].Block != 2 || c[0].Pass != 0 { // steps of an hour
 		t.Fatalf("24 hours: %+v", c)
+	}
+	at := func(d time.Duration) []CountPoint {
+		return a.historyCounts(context.Background(), hour.UnixMilli(), 3600, hour.Add(3*time.Hour+d), false)
+	}
+	if c := at(30 * time.Second); len(c) != 3 {
+		t.Fatalf("an hour that just started has no rate yet: %+v", c)
+	}
+	c := at(20 * time.Minute)
+	if len(c) != 4 {
+		t.Fatalf("with the running hour: %+v", c)
 	}
 	quiet := 0
 	for i, p := range c {
