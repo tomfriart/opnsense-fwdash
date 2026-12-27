@@ -40,7 +40,7 @@ func TestZenarmorNotifiesOnlyDangerousIncreases(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	a := NewApp(&OPN{}, NewGeo(t.TempDir()), st, NewHub())
 	a.notif = NewNotifier(st, NewHub())
 	cfg := a.notif.Settings()

@@ -26,7 +26,7 @@ func testApp(t *testing.T) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	a := NewApp(NewOPN("https://192.0.2.1", "k", "s", false), NewGeo(t.TempDir()), st, NewHub())
 	a.notif = NewNotifier(st, NewHub())
 	a.loadMore()
@@ -47,4 +47,16 @@ func notes(t *testing.T, st *Store, kind string) []string {
 		out = append(out, b)
 	}
 	return out
+}
+
+// closeStore closes the database and waits for whatever still reads it in the background:
+// its files must not come back while the test's folder is taken away.
+func closeStore(t *testing.T, st *Store) {
+	st.Close()
+	for end := time.Now().Add(10 * time.Second); st.db.Stats().OpenConnections > 0; time.Sleep(time.Millisecond) {
+		if time.Now().After(end) {
+			t.Error("the database is still in use")
+			return
+		}
+	}
 }

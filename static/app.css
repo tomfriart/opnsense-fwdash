@@ -23,6 +23,7 @@
 
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%;scroll-padding-top:calc(var(--bar) + 12px)}
+@media (pointer:coarse){html{touch-action:pan-x pan-y}} /* no zooming with two fingers or a double tap; iPhones ignore user-scalable */
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);font-variant-numeric:tabular-nums}
 h1,h2,h3,p,ul,dl,dd,fieldset{margin:0;padding:0;border:0;min-width:0}ul{list-style:none}
 h3{font-size:14px;font-weight:600;margin:18px 0 8px}h3:first-child{margin-top:0}

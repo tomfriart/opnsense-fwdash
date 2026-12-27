@@ -11,7 +11,7 @@ func TestNotificationPagingDeleteKeep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	now := time.Now()
 	for i := 0; i < 45; i++ {
 		st.AddNotification(Notification{TS: now.Add(time.Duration(i-45) * time.Minute).UnixMilli(), Kind: "x", Title: "n"})
@@ -57,7 +57,7 @@ func TestRecentlyNotifiedSurvivesRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	n := NewNotifier(st, NewHub())
 	n.Fire("cert_expiry", "k1", "Certificate renewal failed", "x expires soon", false)
 	n2 := NewNotifier(st, NewHub()) // a restart: fresh in-memory cooldown

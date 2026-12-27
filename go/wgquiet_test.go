@@ -13,7 +13,7 @@ func TestWgQuietSkipsOfflineAlert(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	hub := NewHub()
 	a := NewApp(nil, nil, st, hub)
 	a.notif = NewNotifier(st, hub)

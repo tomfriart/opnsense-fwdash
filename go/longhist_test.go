@@ -106,7 +106,7 @@ func TestRollup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	now := time.Now()
 	h := now.Add(-2 * time.Hour).UnixMilli()
 	for i := 0; i < 5; i++ {

@@ -217,7 +217,7 @@ func TestTeamsDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { closeStore(t, st) })
 	nn := NewNotifier(st, NewHub())
 	if err := nn.Save(NotifySettings{TeamsURL: "http://example.test/hook", QuietOff: true}); err == nil {
 		t.Fatal("plain http webhook accepted")
