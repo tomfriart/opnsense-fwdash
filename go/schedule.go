@@ -256,7 +256,9 @@ func (a *App) applySchedules(ctx context.Context) error {
 	a.schedDirty = false
 	a.mu.Unlock()
 	for _, ip := range started { // drop open connections so the pause takes effect now
-		a.opn.Post(ctx, "/api/diagnostics/firewall/kill_states", map[string]string{"filter": ip}, nil)
+		afterApply(ctx, func(ctx context.Context) {
+			a.opn.Post(ctx, "/api/diagnostics/firewall/kill_states", map[string]string{"filter": ip}, nil)
+		})
 		log.Printf("schedule: paused %s", ip)
 	}
 	a.sendMore("schedules")

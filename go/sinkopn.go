@@ -540,7 +540,7 @@ func (a *App) handleSinkhole(w http.ResponseWriter, r *http.Request) {
 	delete(a.sinkDirty, ip)
 	a.saveSinkhole()
 	if !req.Remove {
-		a.sinkKillStates(ctx, ip, []string{dest})
+		afterApply(ctx, func(ctx context.Context) { a.sinkKillStates(ctx, ip, []string{dest}) })
 	}
 	log.Printf("sinkhole: %s %s for %s", map[bool]string{true: "removed", false: "added"}[req.Remove], dest, ip)
 	writeJSON(w, map[string]any{"ok": true})

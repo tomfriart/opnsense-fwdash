@@ -6,6 +6,7 @@ import { store } from './dom.js';
 export const S = {
   fw: [], alerts: [], kpi: {}, counts: [], traffic: {}, talkers: [], clientSer: [], geo: [], blocked: {}, health: {}, devices: [], names: {},
   streams: {}, rules: null, firmware: {}, audit: {}, configs: null, muted: {}, fwIPs: new Set(), dnsClients: [], dnsBypass: [], dnsServers: {}, sink: '', selfAudit: {}, wg: null, crowdsec: {}, zenarmor: {}, more: {}, keepDays: 7, app: '',
+  changes: { list: [], run: null }, // what waits to be applied on OPNsense
   ready: false, sse: false, fail: '', stale: false, lastData: 0, unread: 0,
   range: 'live', want: 'live', hist: null, histErr: '', paused: false, frozen: null, waiting: 0,
   tops: null, pinned: null, threatSet: null, month: null, monthAsk: '',
@@ -16,7 +17,8 @@ export const S = {
 export async function api(path, opts) {
   const r = await fetch(path, opts);
   const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || (r.status === 401 ? 'Log in again: reload the page' : 'The server answered ' + r.status));
+  if (r.status === 401) location.reload(); // signed out: the server now shows the sign-in page
+  if (!r.ok) throw new Error(j.error || 'The server answered ' + r.status);
   return j;
 }
 export const post = (path, body, o) => api(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}), ...o });
@@ -238,7 +240,7 @@ const EVENTS = {
   geo(v) { S.geo = v || []; }, blocked(v) { S.blocked = v || {}; }, rules(v) { S.rules = v || []; }, health(v) { S.health = v || {}; }, devices(v) { S.devices = v || []; },
   names(v) { S.names = v || {}; }, firmware(v) { S.firmware = v || {}; }, config(v) { S.configs = v || []; }, muted(v) { S.muted = v || {}; }, selfaudit(v) { S.selfAudit = v || {}; }, audit(v) { S.audit = v || {}; },
   wg(v) { S.wg = v || []; }, crowdsec(v) { S.crowdsec = v || {}; }, zenarmor(v) { S.zenarmor = v || {}; }, dnsBypass(v) { S.dnsBypass = v || []; },
-  notify() { S.unread++; }, pinned() { loadPinned(); },
+  notify() { S.unread++; }, pinned() { loadPinned(); }, changes(v) { S.changes = v; },
   ifhealth(v) { Object.assign(S.more, { ifHealth: v.ifs || [], pools: v.pools || [], temps: v.temps || [] }); },
   schedules(v) { Object.assign(S.more, { schedules: v.schedules || [], schedOn: v.on || {}, schedSkip: v.skip || {} }); },
 };
@@ -254,6 +256,7 @@ function take(s) {
   if (S.ready && S.app !== app) S.stale = true; // fwdash itself was updated: this page is the old one
   for (const k of ['fw', 'alerts', 'counts', 'talkers', 'clientSer', 'geo', 'devices', 'dnsClients', 'dnsBypass', 'rules', 'wg']) S[k] = s[k] || [];
   for (const k of ['kpi', 'traffic', 'blocked', 'health', 'names', 'streams', 'firmware', 'audit', 'crowdsec', 'zenarmor', 'dnsServers', 'muted', 'selfAudit', 'more']) S[k] = s[k] || {};
+  if (s.changes) S.changes = s.changes;
   complete(S.more);
   Object.assign(S, { configs: s.configs, sink: s.sink || '', app, keepDays: s.keepDays || 7, fwIPs: new Set(Array.isArray(s.fwIPs) ? s.fwIPs : Object.keys(s.fwIPs || {})), lastData: Date.now(), ready: true, fail: '' });
   S.more.prefs = prefsNow(S.more.prefs || {});
@@ -269,8 +272,11 @@ async function load() {
   changed(...ALL);
   for (const x of sources) x.last = 0;
 }
+let stream = null;
+// a new password ends every open stream: this page has its new session already, so it goes on at once
+export const reconnect = () => { stream?.close(); connect(); };
 function connect() {
-  const es = new EventSource('/api/live');
+  const es = stream = new EventSource('/api/live');
   let lost = false;
   es.onopen = async () => { S.sse = true; if (lost || S.fail) await load(); lost = false; changed('status'); };
   es.onerror = () => {

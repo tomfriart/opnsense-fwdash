@@ -1,15 +1,16 @@
 // What opens at the side: an address, a device and what you can do with them on
 // OPNsense, notifications, configuration changes and the report builder.
-import { h, num, bytes, bps, when, ago, at, time, plural, icon, state, act, tag, note, empty, check, link, btn, kv, table, barList, legend, store, callout, showTip, hideTip, web, $ } from './dom.js';
+import { h, num, bytes, bps, when, ago, at, time, plural, icon, state, act, tag, note, empty, reading, check, link, btn, kv, table, barList, legend, store, callout, showTip, hideTip, web, $ } from './dom.js';
 import { S, api, post, changed, isPrivate, isLive, nameOf, cname } from './state.js';
 import { drawer, closeDrawer, message, sure } from './sheet.js';
 import { pauseBox, sinkBox, limitBox, dnsBox, closeConn } from './actions.js';
 import { openSettings } from './settings.js';
 import { openWhy, myWan } from './why.js';
 import { heldBox } from './held.js';
+import { queue, spot, addBtn } from './changes.js';
 import { PORTS, ip } from './panels-traffic.js';
 
-const DAY = 864e5, wait = () => empty('Loading…');
+const DAY = 864e5, wait = () => reading();
 const failed = (e) => callout('bad', 'This could not be loaded', e.message);
 // drawn only when this drawer still shows the same thing
 let turn = 0;
@@ -27,10 +28,9 @@ const toLog = (a) => { S.cc = ''; changed('filter'); goTo('log', (b) => b.search
 const toFlows = (a) => { S.flowClient = a; changed('flow'); goTo('flows'); };
 
 // block an address on the internet, or let it in again
-function blockBox(a, x, m) {
+function blockBox(a, x) {
   const on = x.blocklisted, first = !on && x.blocklistMissing;
-  const why = on ? `Let ${a} in again? This takes it out of the alias fwdash_blocklist on OPNsense.` : first ? `Block ${a}? As this is the first one, fwdash also makes the alias fwdash_blocklist and a rule at the top of WAN that blocks the addresses in it. Applying that also applies other changes that are still waiting in OPNsense, if there are any.` : `Block ${a}? This adds it to the alias fwdash_blocklist on OPNsense, and your rule with that alias blocks it.`;
-  return sure(on ? 'Stop blocking' : 'Block this address', why, on ? 'Let it in' : 'Block', async () => { await post('/api/block', { ip: a, remove: on, setup: first }); openAddress(a, on ? 'No longer blocked' : 'Blocked on OPNsense'); });
+  return spot('/api/block', (q) => q.ip === a, () => addBtn(on ? 'Stop blocking' : 'Block this address', () => queue(['/api/block', { ip: a, remove: on, setup: first }])), (b) => openAddress(a, b.remove ? 'No longer blocked' : 'Blocked on OPNsense'));
 }
 // what others report about an address, when an AbuseIPDB account is set up
 function reputation(a) {
@@ -137,7 +137,7 @@ export function openCompare() {
     async function run() {
       const my = ++n, [from, to] = [+a.value, +b.value].sort((x, y) => x - y);
       if (from === to) { out.replaceChildren(empty('Choose two different versions.')); return; }
-      out.replaceChildren(empty('Comparing…'));
+      out.replaceChildren(reading('Comparing…'));
       let kids;
       try { kids = differences(await api(`/api/config/compare?from=${from}&to=${to}`)); } catch (e) { kids = [failed(e)]; }
       if (my === n) out.replaceChildren(...kids);

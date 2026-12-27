@@ -53,6 +53,9 @@ type countryMinute struct {
 }
 
 type App struct {
+	auth       *auth          // the password of fwdash (auth.go)
+	certs      *certStore     // of the page itself; nil = plain http
+	changes    changeList     // what waits to be applied on OPNsense (changes.go)
 	dataDir    string         // DATA_DIR, for the daily database copy
 	backupKeep int            // BACKUP_KEEP: daily copies kept, 0 = none
 	threats1h  map[string]int // last-hour counts per severity, from the database (threats.go)

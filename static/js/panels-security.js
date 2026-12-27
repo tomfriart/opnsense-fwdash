@@ -5,7 +5,7 @@ import { ip, tone, hiddenCols, PORTS } from './panels-traffic.js';
 import { openChange, openCompare } from './drawers.js';
 import { openSettings } from './settings.js';
 import { showing, limit } from './cards.js';
-import { sure } from './sheet.js';
+import { queue, spot, addBtn } from './changes.js';
 
 const DAY = 864e5;
 const WAITING = 'fwdash asks OPNsense for this shortly after it starts.';
@@ -147,7 +147,7 @@ const crowdsec = {
       if (!c.updated) { tone(b, ''); morph(b, empty('No data from CrowdSec. Without its plugin on OPNsense this tile stays empty; you can take it off this page.')); return; }
       tone(b, c.running ? '' : 'bad');
       for (const k of asks.keys()) if (!bans.some((x) => x.id === k)) asks.delete(k);
-      const free = (x) => { if (!asks.has(x.id)) asks.set(x.id, sure('Unban', `Unban ${x.ip}? It can reach you again until CrowdSec bans it anew.`, 'Unban', async () => { const r = await post('/api/crowdsec/unban', { id: x.id }); if (!r.ok) throw new Error(r.result || 'CrowdSec did not do it'); })); return keep(asks.get(x.id)); };
+      const free = (x) => { if (!asks.has(x.id)) asks.set(x.id, spot('/api/crowdsec/unban', (q) => q.id === x.id, () => addBtn('Unban', () => queue(['/api/crowdsec/unban', { id: x.id }, x.ip])))); return keep(asks.get(x.id)); };
       const about = (x) => [ip(x.ip), ...[x.cc ? cname(x.cc) : '', x.as].filter(Boolean).map((t) => ', ' + t)];
       morph(b, c.running ? null : callout('bad', 'CrowdSec is not running', 'Start it under Services.'),
         !on('facts') ? null : h('div', { class: 'facts' }, fact('Banned now', num(bans.length)), fact('Shared blocklist', num((c.community || 0) + (c.community6 || 0))), fact('Alerts', num(alerts.length))),
@@ -207,7 +207,7 @@ const services = {
       tone(b, down.length ? 'warn' : '');
       const go = (s) => {
         const what = s.running ? 'Restart' : 'Start', k = s.name + s.id + what;
-        if (!asks.has(k)) asks.set(k, sure(what, `${what} ${s.desc || s.name}?${s.running ? ' It stops working for a moment.' : ''}`, what, () => post('/api/service', { name: s.name, id: s.id, action: what.toLowerCase() })));
+        if (!asks.has(k)) asks.set(k, spot('/api/service', (q) => q.name === s.name && q.id === s.id, () => addBtn(what, () => queue(['/api/service', { name: s.name, id: s.id, action: what.toLowerCase() }, s.desc || s.name]))));
         return keep(asks.get(k));
       };
       morph(b, l.length ? [h('p', { class: 'note' }, down.length ? state('warn', plural(down.length, 'service') + ' stopped') : state('ok', `All ${num(l.length)} run`)),

@@ -5,7 +5,7 @@
 A live dashboard for an **OPNsense** firewall. It runs as one Docker container and talks
 **directly to the OPNsense API**: no database server, log shipper or other containers needed.
 
-Version 2 has a new page with your own layout, HTTPS, a login, Teams notifications and much faster long
+Version 2 has a new page with your own layout, HTTPS, a password, Teams notifications and much faster long
 periods. Coming from version 1? Read [the note about that](#3-run-it) before you update.
 
 ![The Overview board](docs/screenshots/overview.png)
@@ -36,6 +36,10 @@ periods. Coming from version 1? Read [the note about that](#3-run-it) before you
 **Light theme**
 
 ![Light theme](docs/screenshots/light.png)
+
+**A list of changes, applied in one go**
+
+![Pending changes](docs/screenshots/changes.png)
 
 **On a phone**
 
@@ -88,6 +92,8 @@ periods. Coming from version 1? Read [the note about that](#3-run-it) before you
   with a click), **pause internet** now or on a weekly schedule, **watched devices** that notify you
   when they go offline or come back, and a **sinkhole** per device: traffic to chosen addresses,
   networks or names goes to a fake server in fwdash instead
+- **A list of changes**: what you block, allow, pause, sinkhole, approve or restart waits in a list until
+  you apply it with your password. OPNsense then applies everything at once, and you see each step
 - **New devices held back** (off by default): on the networks you choose, a device that was never seen
   before has no internet until you approve it, on the page or from your phone
 - **New behaviour**: after 3 days of learning what each device normally does, a device that uses a
@@ -176,8 +182,8 @@ Make sure the rules you want to see in the live log have **Log** ticked.
 They give access to your firewall, so keep them out of the project folder (which may be synced by
 OneDrive or end up in git) and out of the container's environment (`docker inspect` shows it).
 
-Put each value in its own file, with nothing else in it: `opnsense_url`, `opnsense_key`,
-`opnsense_secret`, `web_user`, `web_password` and `tls_cert_password`.
+Put each value in its own file, with nothing else in it: `opnsense_url`, `opnsense_key` and
+`opnsense_secret`.
 
 **Windows**: put them in `%USERPROFILE%\.fwdash-opnsense`, where the example compose file looks.
 
@@ -195,7 +201,7 @@ three places: the list of the service, its `..._FILE` line, and `secrets:` at th
 
 ```sh
 cp docker-compose.example.yml docker-compose.yml
-# edit docker-compose.yml: WEB_HOSTNAME, TLS_CERT_FILE, TZ
+# edit docker-compose.yml: WEB_HOSTNAME, TZ
 docker compose pull
 docker compose run --rm fwdash probe
 docker compose up -d
@@ -205,7 +211,18 @@ docker compose up -d
 `OPNSENSE_TLS_FINGERPRINT`, and per part whether the API user can read it, with the missing privilege.
 It prints no addresses or names from your network.
 
-Open `https://<WEB_HOSTNAME>:8084`. With fwdash's own self-signed certificate the browser warns.
+Open `https://<WEB_HOSTNAME>:8084` right away and choose a password: until you do, anyone who can open
+the page can choose it. The browser warns about fwdash's self-signed certificate.
+
+- **Password**: opens the page and applies changes on OPNsense. Change it in the settings. If you forgot
+  it, run `docker exec -it fwdash /fwdash password` on the Docker host: it asks for a new one and signs
+  out every device
+- **Certificate**: upload your own (`.pfx`, `.p12` or `.pem`) in the settings, or go back to the
+  self-signed one there. An `http://` address is sent on to `https://`
+
+**Coming from 2.2 or older?** A password in `WEB_PASSWORD` is taken over once, without the user name.
+After that you can take `WEB_USER`, `WEB_PASSWORD` and their secrets out of your compose file. If you had
+no login, fwdash asks you to choose a password.
 
 **Coming from version 1?** Its database works here, history included. The page now uses HTTPS unless you
 set `TLS_DISABLE: "true"`, which keeps it on `http://` as before. Stop the old
@@ -223,7 +240,7 @@ Open **Settings** (the button next to the bell). Under **Sending**, fill in one 
   channel**, and copy the address it shows
 - **ntfy**: the address of a topic with a long name that nobody can guess, and an access token
   (`tk_…`) if your server asks for one. Fill in the address your phone opens fwdash by, such as
-  `http://192.168.1.2:8084`, and the notifications get buttons: block the sender, or approve or pause a
+  `https://192.168.1.2:8084`, and the notifications get buttons: block the sender, or approve or pause a
   new device. Each works once, for a day, and only where the phone can reach fwdash (at home or over your
   VPN). They need no password, so keep the topic secret. A name instead of an IP address must be in
   `ALLOWED_HOSTS`, and with HTTPS the phone must trust the certificate
@@ -268,14 +285,13 @@ secret). Use one or the other, not both.
 | `ADGUARD_URL` *, `ADGUARD_USER` *, `ADGUARD_PASSWORD` * | (empty) | AdGuard Home, e.g. `http://192.168.1.1:3000`. Empty: fwdash reads the Unbound query log instead, if that is on |
 | `ADGUARD2_…`, `ADGUARD3_…` | (empty) | up to two more AdGuard Home servers, each with its own `_URL`, `_USER` and `_PASSWORD` |
 | `SINK` | (empty) | turns on the sinkhole: `<docker host IPv4>:<port>`, e.g. `192.168.1.2:8085`, with that port mapped for TCP and UDP in `ports:` |
-| `WEB_USER` *, `WEB_PASSWORD` * | (empty) | user name and password asked before anything is served (use it with HTTPS). Set both or neither. The container health check and the buttons in notifications are exempt |
-| `LOCKOUT_MINUTES` | `5` | after 5 wrong passwords an address is locked out this many minutes (1-1440) |
+| `LOCKOUT_MINUTES` | `1` | after 5 wrong passwords an address has to wait this many minutes (1-1440) |
 | `LOCKOUT_DISABLED` | `false` | `true` = never lock anyone out |
 | `WEB_HOSTNAME` | (empty) | the name you open fwdash by; put in the self-signed certificate, and checked against your own certificate at start-up |
 | `ALLOWED_HOSTS` | (empty) | other host names you open fwdash with, comma separated. IP addresses and `localhost` always work |
-| `TLS_CERT_FILE` | (empty) | HTTPS with your own certificate: name of a `.pfx` (PKCS#12) file in the `ssl` folder next to the compose file. A replaced file is loaded within a minute; TLS 1.3 only. When it is empty, missing or cannot be opened, fwdash uses a self-signed certificate it makes itself. An expired certificate stays in use. fwdash notifies you of these, and 14 days before the certificate expires |
+| `TLS_CERT_FILE` | (empty) | instead of uploading your certificate in the settings: name of a `.pfx` (PKCS#12) file in the `ssl` folder next to the compose file. A replaced file is loaded within a minute; TLS 1.3 only. When it is empty, missing or cannot be opened, fwdash uses a self-signed certificate it makes itself. An expired certificate stays in use. fwdash notifies you of these, and 14 days before the certificate expires |
 | `TLS_CERT_PASSWORD` * | (empty) | the password of the `.pfx` file |
-| `TLS_DISABLE` | `false` | `true` = plain HTTP |
+| `TLS_DISABLE` | `false` | `true` = plain HTTP: your password can then be read on the way. Only behind a proxy that does HTTPS itself |
 | `WEB_ALLOW`, `WEB_ALLOW_ENABLED` | (empty), `false` | who may open fwdash: addresses or CIDR ranges, comma separated, enforced when the second is `true` |
 | `RETENTION_DAYS` | `7` | full detail kept for log, low threats and traffic. High and medium threats (the newest 20,000 of each) and hourly totals (30 d and 1 y) are kept 400 days, monthly totals 13 months |
 | `BACKUP_KEEP` | `3` | daily database copies kept in `/data/backups`; `0` turns them off |
@@ -287,7 +303,10 @@ secret). Use one or the other, not both.
 ## Good to know
 
 - **Applying a change** on OPNsense applies everything that is waiting there. If someone left changes
-  unapplied, a button of fwdash that adds a rule or alias applies those too.
+  unapplied in OPNsense itself, applying the list of fwdash applies those too.
+- **No password is needed** for closing one connection, fwdash's own settings, schedules you applied
+  before and the buttons in notifications. A change that fails stays in the list with the reason, and
+  does not stop the others.
 - **Pause internet** blocks the device by its IPv4 address: on a network that also hands out IPv6
   addresses it could still reach the internet. fwdash must be running for a schedule to start or end.
 - **Sinkhole**: traffic from the device to the chosen addresses (TCP and UDP on any port, and ping) is
@@ -312,8 +331,8 @@ secret). Use one or the other, not both.
 - **Who may open fwdash** (`WEB_ALLOW`): checks the address of each connection; `X-Forwarded-For` is
   ignored, as any client can send it. **Docker Desktop (Windows / Mac) hides the visitor's address**,
   so the list locks everyone out there. Limit access with the Windows firewall instead.
-- Without `WEB_USER` and `WEB_PASSWORD` the page has no login, and everyone who can open it can use the
-  buttons. Set them.
+- fwdash keeps only a hash of your password (PBKDF2), in `/data/auth.json`. The health check and the
+  buttons in notifications work without signing in; nothing else does.
 - Other websites open in your browser cannot use fwdash: requests from another site and requests for an
   unknown host name (DNS rebinding) are refused. The browser gets a strict Content-Security-Policy.
 - The container runs as an unprivileged user with a read-only filesystem, no Linux capabilities and

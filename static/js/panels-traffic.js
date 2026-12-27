@@ -6,7 +6,7 @@ import { worldMap, markOf } from './map.js';
 import { replay } from './replay.js';
 import { openIP } from './drawers.js';
 import { showing, limit } from './cards.js';
-import { sure } from './sheet.js';
+import { queue, spot, addBtn } from './changes.js';
 import { openWhy } from './why.js';
 
 export const PORTS = { 20: 'FTP', 21: 'FTP', 22: 'SSH', 23: 'Telnet', 25: 'SMTP', 53: 'DNS', 67: 'DHCP', 69: 'TFTP', 80: 'HTTP', 110: 'POP3', 123: 'NTP', 135: 'RPC', 137: 'NetBIOS', 138: 'NetBIOS', 139: 'NetBIOS', 143: 'IMAP', 161: 'SNMP', 389: 'LDAP', 443: 'HTTPS', 445: 'SMB', 465: 'SMTPS', 500: 'IPsec', 514: 'Syslog', 587: 'Mail', 853: 'DNS over TLS', 993: 'IMAPS', 1433: 'SQL Server', 1723: 'PPTP', 1900: 'SSDP', 2222: 'SSH', 3306: 'MySQL', 3389: 'RDP', 4500: 'IPsec', 5060: 'SIP', 5432: 'Postgres', 5900: 'VNC', 6379: 'Redis', 8080: 'HTTP', 8443: 'HTTPS', 9200: 'Elastic', 11211: 'memcached', 27017: 'MongoDB' };
@@ -134,8 +134,8 @@ function countryBar() {
     if (now === sig) return;
     sig = now;
     if (!cc || cc === 'LAN') { box.replaceChildren(); return; }
-    const text = `This changes the alias ${b.aliases?.[0]} on OPNsense${b.rules?.length ? ` and so the ${b.rules.length > 1 ? 'rules' : 'rule'} ${b.rules.join(', ')}` : ''}. ${no ? 'Allow' : 'Block'} ${cname(cc)}?`;
-    box.replaceChildren(no ? state('bad', `${cname(cc)} is blocked`) : h('b', {}, cname(cc)), ...(canEdit() ? [sure(no ? 'Allow this country' : 'Block this country', text, no ? 'Allow' : 'Block', () => post('/api/geoip', { cc, block: !no }))] : []), link('Show every country', () => { S.cc = ''; changed('filter'); }));
+    const about = `In the alias ${b.aliases?.[0]}`.slice(0, 290);
+    box.replaceChildren(no ? state('bad', `${cname(cc)} is blocked`) : h('b', {}, cname(cc)), ...(canEdit() ? [spot('/api/geoip', (q) => q.cc === cc, () => addBtn(no ? 'Allow this country' : 'Block this country', () => queue(['/api/geoip', { cc, block: !no }, about])))] : []), link('Show every country', () => { S.cc = ''; changed('filter'); }));
   }, { always: true });
   return box;
 }

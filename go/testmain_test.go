@@ -10,6 +10,7 @@ import (
 // TestMain points STATIC_DIR at the repo's static folder, so tests find the
 // country shapes the map reads, wherever they run.
 func TestMain(m *testing.M) {
+	hashRounds = 1000 // the slow hash is for real passwords
 	if os.Getenv("STATIC_DIR") == "" {
 		if dir, err := filepath.Abs("../static"); err == nil {
 			os.Setenv("STATIC_DIR", dir)

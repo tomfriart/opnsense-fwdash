@@ -17,9 +17,6 @@ services:
       - opnsense_url
       - opnsense_key
       - opnsense_secret
-      - web_user
-      - web_password
-      - tls_cert_password
       # - adguard_password
     environment:
       # ---- your OPNsense ----
@@ -47,26 +44,18 @@ services:
       # ---- optional: sinkhole, a fake server for devices that should not phone home ----
       # <address of this machine>:<port>, with the port mapped above
       # SINK: "192.168.1.2:8085"
-      # ---- web access: HTTPS and login ----
-      # the name you open fwdash by (a DNS name that points at this machine); used for the
-      # self-signed certificate, and checked against your own certificate at start-up
+      # ---- web access ----
+      # fwdash asks you to choose a password the first time you open it, so do that right away.
+      # Forgot it? docker exec -it fwdash /fwdash password
+      # The page uses HTTPS with a self-signed certificate; you can upload your own in the settings.
+      # the name you open fwdash by (a DNS name that points at this machine), for the certificate
       WEB_HOSTNAME: "fwdash.example.lan"
-      # HTTPS with your own certificate: a .pfx (PKCS#12) file in the ./ssl folder next to this
-      # file. Its password is the Docker secret tls_cert_password. A renewed file is picked up
-      # within a minute. Leave TLS_CERT_FILE empty and fwdash still starts with HTTPS, using a
-      # self-signed certificate it makes itself (kept in /data; browsers will warn). It does the
-      # same when the file is missing or cannot be opened, and sends a notification.
-      TLS_CERT_FILE: "fwdash.pfx"
-      TLS_CERT_PASSWORD_FILE: /run/secrets/tls_cert_password
-      # "true" = plain HTTP, no certificate at all (not with a login: the password would be readable)
-      TLS_DISABLE: "false"
-      # user name and password asked before the page opens: Docker secrets web_user and
-      # web_password (remove these two lines and the secrets to have no login). The page can
-      # change your firewall (block, pause, sinkhole, services), so keep the login on
-      WEB_USER_FILE: /run/secrets/web_user
-      WEB_PASSWORD_FILE: /run/secrets/web_password
-      # lockout after 5 wrong passwords from one address: for how many minutes (1-1440)
-      LOCKOUT_MINUTES: "5"
+      # instead of uploading it: a .pfx file in the ./ssl folder next to this file, for example one
+      # that another program renews. A renewed file is picked up within a minute
+      # TLS_CERT_FILE: "fwdash.pfx"
+      # TLS_CERT_PASSWORD_FILE: /run/secrets/tls_cert_password
+      # after 5 wrong passwords from one address: how many minutes to wait (1-1440)
+      LOCKOUT_MINUTES: "1"
       # "true" = never lock anyone out
       LOCKOUT_DISABLED: "false"
       # host names you open fwdash with (IP addresses always work), e.g. "fwdash.home.lan,dash.example.com"
@@ -95,7 +84,7 @@ services:
       - fwdash-data:/data      # database, configuration copies and GeoIP files
       # when building yourself: serve the page from this folder, so edits need no rebuild
       # - ./static:/static:ro
-      - ./ssl:/ssl:ro          # the .pfx certificate (TLS_CERT_FILE)
+      # - ./ssl:/ssl:ro        # only for TLS_CERT_FILE
     logging:
       driver: json-file
       options:
@@ -109,12 +98,8 @@ secrets:
     file: ${USERPROFILE}/.fwdash-opnsense/opnsense_key
   opnsense_secret:
     file: ${USERPROFILE}/.fwdash-opnsense/opnsense_secret
-  web_user:
-    file: ${USERPROFILE}/.fwdash-opnsense/web_user
-  web_password:
-    file: ${USERPROFILE}/.fwdash-opnsense/web_password
-  tls_cert_password:
-    file: ${USERPROFILE}/.fwdash-opnsense/tls_cert_password
+  # tls_cert_password:
+  #   file: ${USERPROFILE}/.fwdash-opnsense/tls_cert_password
   # adguard_password:
   #   file: ${USERPROFILE}/.fwdash-opnsense/adguard_password
 

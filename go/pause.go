@@ -259,7 +259,9 @@ func (a *App) pauseDevice(ctx context.Context, ip net.IP, minutes int, resume bo
 		return err
 	}
 	if !resume { // drop open connections so the pause takes effect immediately
-		a.opn.Post(ctx, "/api/diagnostics/firewall/kill_states", map[string]string{"filter": ipS}, nil)
+		afterApply(ctx, func(ctx context.Context) {
+			a.opn.Post(ctx, "/api/diagnostics/firewall/kill_states", map[string]string{"filter": ipS}, nil)
+		})
 	}
 	log.Printf("pause: %s %s", map[bool]string{true: "resumed", false: "paused"}[resume], ipS)
 	return nil

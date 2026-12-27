@@ -71,6 +71,7 @@ func (a *App) loadMore() {
 	if m.SinkLog == nil {
 		m.SinkLog = map[string]bool{}
 	}
+	a.loadChanges()
 	a.loadHeld()
 	m.RepOn = a.st.Setting(repKey) != ""
 	m.Prefs = Prefs{}

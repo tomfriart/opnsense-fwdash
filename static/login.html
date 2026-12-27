@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sign in · fwdash</title>
+<script src="/js/theme.js"></script>
+<link rel="stylesheet" href="/app.css">
+<link rel="icon" type="image/svg+xml" href="/icons/icon.svg">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#1d2530">
+<script type="module" src="/js/login.js"></script>
+</head>
+<body class="signin">
+<form id="signin" method="post" novalidate hidden>
+<div class="brand"><img src="/icons/icon.svg" alt="" width="46" height="44"><h1>fwdash</h1></div>
+<div id="first" hidden><b>Choose a password</b><p class="muted">You need it to open fwdash and to apply changes on OPNsense.</p></div>
+<input type="text" name="username" autocomplete="username" value="fwdash" hidden>
+<label><span id="ask">Password</span><input type="password" name="password" id="p1" autocomplete="current-password" maxlength="200"></label>
+<label id="more" hidden><span>Once more</span><input type="password" name="again" id="p2" autocomplete="new-password" maxlength="200"></label>
+<p class="msg" id="why" role="alert"></p>
+<label class="check"><input type="checkbox" id="stay"><span>Stay signed in on this device</span></label>
+<button type="submit" class="btn main" id="go">Sign in</button>
+</form>
+<noscript>fwdash needs JavaScript to sign you in.</noscript>
+</body>
+</html>

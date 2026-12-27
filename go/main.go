@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -30,6 +31,9 @@ func env(k, def string) string {
 func main() {
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
 		os.Exit(healthcheck())
+	}
+	if len(os.Args) > 1 && os.Args[1] == "password" { // docker exec -it fwdash /fwdash password
+		os.Exit(runPassword(os.Stdin, os.Stdout, env("DATA_DIR", "/data")))
 	}
 	base, key, secret := opnsenseLogin()
 	if base == "" || key == "" || secret == "" {
@@ -107,11 +111,28 @@ func main() {
 	app.Start(ctx)
 	app.startSelfCheck(ctx, env("SELF_VULN_CHECK", "true") != "false")
 
-	site, certs, err := webSecurity(app.Routes(noCache(pageFiles(staticDir))))
+	certs, err := webTLS()
 	if err != nil {
 		log.Fatal(err)
 	}
-	g := newGuard(site, os.Getenv("ALLOWED_HOSTS")+","+os.Getenv("WEB_HOSTNAME"))
+	if certs != nil {
+		certs.onlySelf = st.Setting("certMode") == "self"
+		if certs.onlySelf {
+			if err := certs.useSelf(); err != nil {
+				log.Fatal(err)
+			}
+		}
+	}
+	app.certs = certs
+	app.changes.applyMu.Lock()
+	app.retryApply() // when fwdash was stopped while OPNsense still had to apply something
+	app.changes.applyMu.Unlock()
+	if app.auth, err = webAuth(certs != nil); err != nil {
+		log.Fatal(err)
+	}
+	app.auth.next = app.Routes(noCache(pageFiles(staticDir)))
+	go app.auth.watch(ctx)
+	g := newGuard(app.auth, os.Getenv("ALLOWED_HOSTS")+","+os.Getenv("WEB_HOSTNAME"))
 	app.notif.hostOK = g.hostOK
 	allowOn := strings.EqualFold(env("WEB_ALLOW_ENABLED", "false"), "true")
 	if err := g.setAllow(os.Getenv("WEB_ALLOW"), allowOn); err != nil {
@@ -135,15 +156,23 @@ func main() {
 		srv.Shutdown(sctx)
 	}()
 	log.Printf("fwdash listening on %s, OPNsense %s, keeping %d days", srv.Addr, base, days)
-	serve := srv.ListenAndServe
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	serve := func() error { return srv.Serve(ln) }
 	if certs != nil {
 		srv.TLSConfig = certs.tlsConfig()
 		go app.every(ctx, "certificate", time.Minute, func(context.Context) error { app.checkCert(certs, time.Now()); return nil })
-		serve = func() error { return srv.ListenAndServeTLS("", "") }
+		secure, plain := splitPort(ln)
+		old := &http.Server{Handler: g.before(http.HandlerFunc(toHTTPS)), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10}
+		go old.Serve(plain)
+		serve = func() error { return srv.ServeTLS(secure, "", "") }
 	}
 	if err := serve(); err != nil && err != http.ErrServerClosed {
 		log.Fatal(err)
 	}
+	app.changes.wg.Wait() // finish what is being applied
 	<-storeDone
 	st.db.Close()
 }

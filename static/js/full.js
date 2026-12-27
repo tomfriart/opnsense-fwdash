@@ -1,7 +1,7 @@
 // The full view: any panel over the whole window, with its own period, filters,
 // longer lists, sorting, pages and exports. The server describes the contents
 // (/api/panel); this draws them and keeps them live.
-import { h, morph, keep, num, bytes, clock, when, plural, UNIT, icon, state, act, sev, tag, note, empty, seg, legend, key, btn, store, hideTip } from './dom.js';
+import { h, morph, keep, num, bytes, clock, when, plural, UNIT, icon, state, act, sev, tag, note, empty, reading, seg, legend, key, btn, store, hideTip } from './dom.js';
 import { S, api, onEvent, cname, nameOf, flashOn } from './state.js';
 import { chart, spark, colours } from './charts.js';
 import { worldMap, markOf } from './map.js';
@@ -57,7 +57,7 @@ function open(id, o = {}) {
   if (fresh) win = sheet('full', TITLES[id], { tools: h('div', { class: 'tools' }), onclose: close });
   V = { id, win, range: NOW_ONLY.has(id) ? '15m' : o.range || '24h', from: o.from || 0, to: o.to || 0, f: { ...(id === 'map' ? store.get('mapShow', {}) : {}), ...(o.f || {}) }, table: o.table || '', sort: o.sort ?? -1, desc: !!o.desc, off: {}, limit: store.get('maxLimit', 100), data: null, view: null, parts: new Map(), bar: V?.bar, main: V?.main, tools: win.el.querySelector('.p-head .tools') };
   if (fresh) { V.bar = h('div', { class: 'fullbar' }); V.main = h('div', { class: 'fullmain' }); win.body.append(V.bar, V.main); }
-  V.main.replaceChildren(empty('Loading…')); V.bar.replaceChildren();
+  V.main.replaceChildren(reading()); V.bar.replaceChildren();
   win.title(TITLES[id], '');
   if (!o.fromHash) hash(fresh);
   load();

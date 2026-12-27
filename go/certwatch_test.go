@@ -35,10 +35,15 @@ func damage(t *testing.T, dir string) {
 
 func startWeb(t *testing.T) (http.Handler, *certStore) {
 	t.Helper()
-	h, cs, err := webSecurity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	cs, err := webTLS()
 	if err != nil || cs == nil {
 		t.Fatalf("fwdash does not start: %v", err)
 	}
+	h, err := webAuth(true)
+	if err != nil {
+		t.Fatalf("fwdash does not start: %v", err)
+	}
+	h.next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {})
 	return h, cs
 }
 

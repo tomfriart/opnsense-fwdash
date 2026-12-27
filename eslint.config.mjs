@@ -3,7 +3,7 @@
 //   docker run --rm -v "$PWD":/w -w /w node:alpine npx -y eslint@9 static/js
 const browser = ['CSS', 'Event', 'EventSource', 'FormData', 'MouseEvent', 'URL', 'URLSearchParams', 'clearInterval', 'clearTimeout',
   'console', 'document', 'Event', 'EventTarget', 'fetch', 'history', 'localStorage', 'location', 'navigator', 'performance', 'requestAnimationFrame', 'setInterval', 'setTimeout', 'window',
- 'DOMPoint', 'IntersectionObserver', 'Node', 'NodeFilter', 'ResizeObserver', 'addEventListener', 'cancelAnimationFrame', 'innerHeight', 'innerWidth',
+ 'DOMPoint', 'IntersectionObserver', 'Node', 'NodeFilter', 'ResizeObserver', 'addEventListener', 'btoa', 'cancelAnimationFrame', 'innerHeight', 'innerWidth',
  'isSecureContext', 'scrollBy', 'scrollTo', 'scrollY'];
 
 export default [{

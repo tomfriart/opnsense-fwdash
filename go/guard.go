@@ -11,8 +11,7 @@ import (
 	"time"
 )
 
-// guard protects the dashboard, which has no login, from other web pages
-// open in the same browser:
+// guard protects the dashboard from other web pages open in the same browser:
 //   - cross-site writes (CSRF): a page elsewhere could otherwise POST to
 //     /api/geoip, /api/pause, ... ; browsers allow such "simple" requests.
 //   - DNS rebinding: a hostile domain that re-points itself to this
@@ -145,7 +144,14 @@ func (g *guard) hostOK(hostport string) bool {
 	return net.ParseIP(h) != nil || g.hosts[h]
 }
 
-func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) { g.before(g.next).ServeHTTP(w, r) }
+
+// before puts the checks in front of any handler.
+func (g *guard) before(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { g.serve(next, w, r) })
+}
+
+func (g *guard) serve(next http.Handler, w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w.Header())
 	if ok, client := g.clientAllowed(r.RemoteAddr); !ok {
 		g.noteRefused(client)
@@ -164,7 +170,7 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	g.next.ServeHTTP(w, r)
+	next.ServeHTTP(w, r)
 }
 
 // sameOrigin accepts requests from this page, and from tools like curl that

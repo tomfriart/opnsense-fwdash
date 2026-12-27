@@ -1,8 +1,8 @@
 // Keeps the page itself available when fwdash cannot be reached; live data
 // always comes from the network and is never stored.
-const CACHE = 'fwdash-shell-opn11';
+const CACHE = 'fwdash-shell-opn12';
 const SHELL = ['./', 'app.css', 'manifest.json', 'icons/icon.svg', 'icons/icon-192.png', 'geo/iso.json', 'geo/world.json',
-  ...['theme', 'main', 'dom', 'state', 'grid', 'charts', 'map', 'sheet', 'panels', 'cards', 'panels-traffic', 'panels-security', 'drawers', 'actions', 'settings', 'full', 'replay', 'why', 'held'].map((m) => `js/${m}.js`)];
+  ...['theme', 'main', 'dom', 'state', 'grid', 'charts', 'map', 'sheet', 'panels', 'cards', 'panels-traffic', 'panels-security', 'drawers', 'actions', 'settings', 'full', 'replay', 'why', 'held', 'changes'].map((m) => `js/${m}.js`)];
 self.addEventListener('install', (e) => e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())));
 self.addEventListener('activate', (e) => e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', (e) => {

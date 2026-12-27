@@ -26,8 +26,13 @@ const (
 type certStore struct {
 	path     string // the .pfx; empty = none wanted, only the self-signed certificate
 	password func() (string, error)
+	make     func() (*tls.Certificate, error) // the self-signed one
+	ownPath  string                           // where the one from the settings is kept (owncert.go)
 
 	mu       sync.Mutex
+	custom   *tls.Certificate // from the settings: goes before everything else
+	onlySelf bool             // the settings say self-signed, also when there is a .pfx
+	self     *tls.Certificate
 	cert     *tls.Certificate
 	fromFile bool      // cert is from the .pfx, not self-signed
 	fault    error     // why the file, as it is now, cannot be used
@@ -38,14 +43,14 @@ type certStore struct {
 
 // newCertStore loads the .pfx, or else takes the certificate own makes.
 func newCertStore(path string, password func() (string, error), own func() (*tls.Certificate, error)) (*certStore, error) {
-	cs := &certStore{path: path, password: password}
+	cs := &certStore{path: path, password: password, make: own}
 	cs.check(time.Now())
 	if cs.cert == nil {
 		c, err := own()
 		if err != nil {
 			return nil, err
 		}
-		cs.cert = c
+		cs.cert, cs.self = c, c
 	}
 	return cs, nil
 }
@@ -58,7 +63,29 @@ func (cs *certStore) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	cs.check(time.Now())
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	return cs.cert, nil
+	c, _ := cs.inUse()
+	if c == nil {
+		c = cs.cert
+	}
+	return c, nil
+}
+
+// renewSelf makes a new self-signed certificate before the old one expires, also when fwdash runs for years.
+func (cs *certStore) renewSelf(now time.Time) {
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	if cs.self == nil || cs.self.Leaf.NotAfter.Sub(now) > 30*24*time.Hour {
+		return
+	}
+	c, err := cs.make()
+	if err != nil {
+		log.Printf("warning: https: %v", err)
+		return
+	}
+	if cs.cert == cs.self {
+		cs.cert = c
+	}
+	cs.self = c
 }
 
 // check loads the file when it changed, and tries again as long as it cannot be used.
@@ -111,7 +138,19 @@ func (cs *certStore) load() (*tls.Certificate, error) {
 func (cs *certStore) problem(now time.Time, days int) (title, text string) {
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
-	if cs.path == "" {
+	if cs.custom != nil {
+		until := cs.custom.Leaf.NotAfter
+		date := until.Format("2 Jan 2006")
+		const renew = "\nChoose the renewed one in the settings of fwdash, under Certificate."
+		switch {
+		case now.After(until):
+			return "HTTPS certificate has expired", "Your own certificate expired on " + date + ". fwdash keeps running, but browsers warn." + renew
+		case until.Sub(now) < time.Duration(days)*24*time.Hour:
+			return "HTTPS certificate expires soon", "Your own certificate is valid until " + date + "." + renew
+		}
+		return "", ""
+	}
+	if cs.path == "" || cs.onlySelf {
 		return "", ""
 	}
 	name, until := filepath.Base(cs.path), cs.cert.Leaf.NotAfter
@@ -135,6 +174,7 @@ func (cs *certStore) problem(now time.Time, days int) (title, text string) {
 // checkCert looks after the certificate and tells about a problem, again after a week.
 func (a *App) checkCert(cs *certStore, now time.Time) {
 	cs.check(now)
+	cs.renewSelf(now)
 	cfg := a.notif.Settings()
 	title, text := cs.problem(now, cfg.CertDays)
 	// it can wait for the morning: in the quiet hours it would only be listed

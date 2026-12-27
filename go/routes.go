@@ -22,7 +22,8 @@ func (a *App) Routes(static http.Handler) *http.ServeMux {
 	})
 	mux.HandleFunc("/api/history", a.handleHistory)
 	mux.HandleFunc("/api/ip", a.handleIP)
-	mux.HandleFunc("/api/block", a.handleBlock)
+	a.changeRoutes(mux) // everything that changes OPNsense
+	mux.HandleFunc("/api/cert", a.handleCert)
 	mux.HandleFunc("/api/notify", a.handleNotify)
 	mux.HandleFunc("/api/name", a.handleName)
 	mux.HandleFunc("/api/notify/test", func(w http.ResponseWriter, r *http.Request) {
@@ -67,28 +68,25 @@ func (a *App) moreRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/conns", a.handleConns)
 	mux.HandleFunc("/api/wg/quiet", a.handleWgQuiet)
 	mux.HandleFunc("/api/watch", a.handleWatch)
-	mux.HandleFunc("/api/schedules", a.handleSchedules)
+
 	mux.HandleFunc("/api/conns/kill", a.handleKillConn)
-	mux.HandleFunc("/api/service", a.handleService)
+
 	mux.HandleFunc("/api/config/diff", a.handleConfigDiff)
 	mux.HandleFunc("/api/config/snapshots", a.handleSnapshots)
 	mux.HandleFunc("/api/config/compare", a.handleCompare)
 	mux.HandleFunc("/api/monthly", a.handleMonthly)
 	mux.HandleFunc("/api/limit", a.handleLimit)
 	mux.HandleFunc("/api/rules/custom", a.handleCustomRules)
-	mux.HandleFunc("/api/pause/setup", a.handlePauseSetup)
-	mux.HandleFunc("/api/pause", a.handlePause)
+
 	mux.HandleFunc(actPath, a.handleAct)
-	mux.HandleFunc("/api/quarantine", a.handleQuarantine)
-	mux.HandleFunc("/api/quarantine/approve", a.handleApprove)
+
 	mux.HandleFunc("/api/reputation", a.handleReputation)
 	mux.HandleFunc("/api/why", a.handleWhy)
 	mux.HandleFunc("/api/replay", a.handleReplay)
 	mux.HandleFunc("/api/sinkhole/setup", a.handleSinkSetup)
-	mux.HandleFunc("/api/sinkhole", a.handleSinkhole)
+
 	mux.HandleFunc("/api/prefs", a.handlePrefs)
-	mux.HandleFunc("/api/crowdsec/unban", a.handleUnban)
-	mux.HandleFunc("/api/geoip", a.handleGeoEdit)
+
 	mux.HandleFunc("/api/panels", a.handlePanels)
 	mux.HandleFunc("/api/panel", a.handlePanel)
 	mux.HandleFunc("/api/report", a.handleReport)

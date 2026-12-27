@@ -162,6 +162,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 	geo := a.geoSnapshot()
 	bypass := a.dnsBypassList("")
 	devs := a.deviceList()
+	changes := a.changesNow()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	traffic := map[string][]TrafficSample{}
@@ -173,6 +174,7 @@ func (a *App) SnapshotJSON() ([]byte, error) {
 		streams[k] = v
 	}
 	return json.Marshal(map[string]any{
+		"changes":    changes,
 		"fw":         append([]FwEvent(nil), a.fw...),
 		"alerts":     append([]Alert(nil), a.alerts...),
 		"kpi":        a.kpi(),

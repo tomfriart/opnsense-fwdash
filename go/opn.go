@@ -115,6 +115,9 @@ func (o *OPN) Get(ctx context.Context, path string, out any) error {
 }
 
 func (o *OPN) Post(ctx context.Context, path string, body, out any) error {
+	if b := batchOf(ctx); b != nil && b.take(path) {
+		return nil // once for the whole list, at the end (changes.go)
+	}
 	notePost(path)
 	if body == nil {
 		body = map[string]any{}

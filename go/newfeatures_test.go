@@ -17,19 +17,20 @@ import (
 
 // fakeSense is an OPNsense with a few devices, aliases and rules. All addresses are made up.
 type fakeSense struct {
-	mu       sync.Mutex
-	arp      []map[string]any
-	kea      []map[string]any
-	aliases  map[string]string // name -> content; the uuid is "u-<name>"
-	rules    []map[string]any
-	dnat     []map[string]any
-	refs     map[string][]string // address -> aliases that hold it
-	fail     bool                // refuses to save
-	failKill bool                // refuses to close connections
-	onSave   func()              // runs once, while an alias is being saved
-	routes   []map[string]any
-	killed   []string
-	calls    []string
+	mu        sync.Mutex
+	arp       []map[string]any
+	kea       []map[string]any
+	aliases   map[string]string // name -> content; the uuid is "u-<name>"
+	rules     []map[string]any
+	dnat      []map[string]any
+	refs      map[string][]string // address -> aliases that hold it
+	fail      bool                // refuses to save
+	failKill  bool                // refuses to close connections
+	failApply bool                // saves, but cannot apply
+	onSave    func()              // runs once, while an alias is being saved
+	routes    []map[string]any
+	killed    []string
+	calls     []string
 }
 
 func newFakeSense() *fakeSense {
@@ -45,6 +46,8 @@ func (f *fakeSense) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	out := func(v any) { json.NewEncoder(w).Encode(v) }
 	rows := func(v any) { out(map[string]any{"rows": v}) }
 	switch {
+	case f.failApply && (strings.HasSuffix(p, "/reconfigure") || strings.HasSuffix(p, "/filter/apply")):
+		w.WriteHeader(500)
 	case p == "/api/diagnostics/interface/search_arp":
 		rows(f.arp)
 	case p == "/api/kea/leases4/search":
@@ -339,7 +342,9 @@ func TestButtonsWorkOnceAndOnlyByPost(t *testing.T) {
 		t.Fatalf("Actions header: %s", head)
 	}
 	path := strings.Split(strings.Split(head, `"http://192.168.1.2:8084`)[1], `"`)[0]
-	h := newGuard(newBasicAuth(a.Routes(http.NotFoundHandler()), "u", "p"), "")
+	au := newAuth(t.TempDir(), "", false, time.Minute)
+	au.next = a.Routes(http.NotFoundHandler())
+	h := newGuard(au, "")
 	call := func(method, path string) int {
 		r := httptest.NewRequest(method, "http://192.168.1.2:8084"+path, nil)
 		r.Header.Set("Origin", "https://ntfy.example.com")

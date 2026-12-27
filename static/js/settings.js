@@ -1,9 +1,10 @@
 // The settings, a page of its own: where notifications go, what they tell, quiet
 // hours, own alert rules, watched and new devices, muted signatures and AbuseIPDB.
-import { h, s, ago, plural, cap, icon, state, tag, note, empty, check, link, btn, callout } from './dom.js';
-import { S, api, post, live, changed, savePrefs } from './state.js';
+import { h, s, ago, plural, cap, icon, state, tag, note, empty, reading, check, link, btn, callout, kv } from './dom.js';
+import { S, api, post, live, changed, savePrefs, reconnect } from './state.js';
+import { queue, pending, spot } from './changes.js';
 import { sheet, message, sure } from './sheet.js';
-import { pauseReady } from './actions.js';
+import { pauseFirst } from './actions.js';
 import { heldList, waiting } from './held.js';
 import { MARKS, markOf, markPatterns, loadWorld } from './map.js';
 
@@ -44,7 +45,7 @@ const GROUPS = [
   ['OPNsense', ['config_change', 'config_drift', 'service_down', 'firmware_update', 'cert_expiry']],
   ['fwdash', ['self_vuln', 'weekly_summary']],
 ];
-const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation', map: 'World map' };
+const TABS = { send: 'Sending', events: 'What to notify', rules: 'My alert rules', watch: 'Watched devices', held: 'New devices', muted: 'Muted signatures', rep: 'Address reputation', map: 'World map', pass: 'Password', cert: 'Certificate' };
 const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
 let P = null, pushed = false; // the open page; pushed: the back button leads to the page behind it
@@ -62,7 +63,7 @@ export function openSettings(tab = '', fromHash = false) {
   load(me, tab);
 }
 async function load(me, tab) {
-  me.win.body.replaceChildren(empty('Loading…'));
+  me.win.body.replaceChildren(reading());
   let kids;
   try { kids = page(me, ...await Promise.all([api('/api/notify'), api('/api/rules/custom')]), tab); } catch (e) { me.dirty = () => false; kids = [callout('bad', 'The settings could not be loaded', e.message)]; }
   if (P === me) { me.win.body.replaceChildren(...kids); me.win.body.querySelector('nav [aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'center' }); }
@@ -104,7 +105,7 @@ function page(me, x, rules, first) {
   const teams = secret('teamsUrl', 'Address of the channel’s webhook', https, 'In Teams, open the menu of the channel, choose Workflows, then “Send webhook alerts to a channel”, and paste the address it gives you.');
   const ntfy = secret('ntfyUrl', 'Address of your topic', { placeholder: 'https://ntfy.sh/your-secret-topic', pattern: 'https?://.+|•+', title: 'An address such as https://ntfy.sh/your-secret-topic' }, 'Install the ntfy app on your phone and subscribe to a topic with a long name that nobody can guess: anyone who knows it can read along.');
   const access = secret('ntfyToken', 'Access token, only if your server asks for one', { placeholder: 'tk_…', pattern: 'tk_[0-9A-Za-z_\\-]+|•+', title: 'The token as ntfy shows it. It starts with tk_' }, 'You make one in the ntfy web app under Account, Access tokens, or with “ntfy token add” on your server. It must be allowed to write to the topic.');
-  const opened = secret('fwdashUrl', 'Address of fwdash on your phone, for buttons in the notifications', { placeholder: 'http://192.0.2.10:8084', pattern: 'https?://[^\\/\\s]+/?', title: 'An address such as http://192.0.2.10:8084, with nothing behind it' }, ['With it, a notification gets a button to block an address, or to approve or pause a new device. It works where your phone can open fwdash: at home or over your VPN. Each button works once, for a day. Whoever can read your topic and reach fwdash can press it too. ', link('Use the address of this page', () => { opened.f.value = location.origin; sync(); })]);
+  const opened = secret('fwdashUrl', 'Address of fwdash on your phone, for buttons in the notifications', { placeholder: 'https://192.0.2.10:8084', pattern: 'https?://[^\\/\\s]+/?', title: 'An address such as https://192.0.2.10:8084, with nothing behind it' }, ['With it, a notification gets a button to block an address, or to approve or pause a new device. It works where your phone can open fwdash: at home or over your VPN. Each button works once, for a day. Whoever can read your topic and reach fwdash can press it too. ', link('Use the address of this page', () => { opened.f.value = location.origin; sync(); })]);
   const token = secret('tgToken', 'Token of your bot', { placeholder: '123456789:AAF…', pattern: '[0-9A-Za-z:_\\-]+|•+', title: 'The token as BotFather shows it' }), chat = secret('tgChat', 'Number of the chat', { placeholder: '123456789' }, 'Ask @BotFather in Telegram for a new bot, and send your bot a message first: it may not start the conversation itself.');
   const discord = secret('discordUrl', 'Address of the channel’s webhook', https, 'In Discord, open the settings of the channel, then Integrations, Webhooks.');
   const CH = [['Microsoft Teams', () => teams.f.value, teams.el], ['ntfy', () => ntfy.f.value, [ntfy.el, access.el, opened.el]], ['Telegram', () => token.f.value && chat.f.value, [token.el, chat.el]], ['Discord', () => discord.f.value, discord.el]];
@@ -200,12 +201,13 @@ function page(me, x, rules, first) {
 
   // ---------- new devices: held back until you approve them ----------
   const holds = h('input', { type: 'checkbox', role: 'switch', class: 'sw' }), nets = h('div', { class: 'ticks' }), never = h('textarea', { rows: 4, spellcheck: 'false', 'aria-label': 'Never hold back', placeholder: '192.0.2.20' }), heldMsg = message(), askHere = h('div', {}), netsBox = h('div', { class: 'more block' });
-  const heldPane = h('div', {}, empty('Loading…'));
+  const heldPane = h('div', {}, reading());
   let q0 = null, wasHeld = null; // what OPNsense and fwdash have now; null until it is known
   const heldNow = () => ({ on: holds.checked, nets: [...nets.querySelectorAll('input:checked')].map((i) => i.value), never: never.value.split(/[\s,;]+/).filter(Boolean) }), heldSig = () => (q0 ? JSON.stringify(heldNow()) : null);
-  const showHeld = (q) => {
-    q0 = q; holds.checked = q.on; never.value = q.never.join('\n');
-    nets.replaceChildren(...q.nets.map((t) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: t.key, checked: q.sel.includes(t.key), disabled: !t.covered && !q.sel.includes(t.key) }), h('span', {}, t.name, t.covered ? null : h('small', {}, 'not in the rule for pausing')))));
+  const showHeld = (q) => { // what waits on the list of changes is shown as if it were so
+    const v = pending('/api/quarantine')?.body || { on: q.on, nets: q.sel, never: q.never };
+    q0 = q; holds.checked = v.on; never.value = v.never.join('\n');
+    nets.replaceChildren(...q.nets.map((t) => h('label', { class: 'check' }, h('input', { type: 'checkbox', value: t.key, checked: v.nets.includes(t.key), disabled: !t.covered && !v.nets.includes(t.key) }), h('span', {}, t.name, t.covered ? null : h('small', {}, 'not in the rule for pausing')))));
     wasHeld = heldSig(); sync();
   };
   const loadHeld = async () => {
@@ -215,16 +217,22 @@ function page(me, x, rules, first) {
       netsBox.replaceChildren(...[h('b', {}, 'On these networks'), nets, out.length ? note(`The rule “fwdash: paused devices (no internet)” on OPNsense decides which networks can be used. Add ${out.map((t) => t.name).join(', ')} to that rule to use ${out.length > 1 ? 'them' : 'it'} here.`) : null,
         h('b', {}, 'Never hold these back'), note('An address, a network or a MAC address on each line. For example a server that gets another MAC address each time it starts.'), never].filter(Boolean));
       heldPane.replaceChildren(...[q.error ? callout('bad', 'New devices are not held back', q.error + '.') : null,
+        spot('/api/quarantine', () => true, () => []),
         h('div', { class: 'srow' }, h('label', {}, h('span', { class: 'grow1' }, h('b', {}, 'Hold back new devices'), h('small', {}, 'A device that fwdash never saw before has no internet until you approve it. It can still reach your own network')), holds), netsBox),
-        note('Every device fwdash knows now is approved. A phone that changes its MAC address for each network counts as new once. Only IPv4 is held back.'), askHere, heldMsg, h('h3', {}, 'Waiting for approval'), heldList(heldMsg)].filter(Boolean));
+        note('Every device fwdash knows now is approved. A phone that changes its MAC address for each network counts as new once. Only IPv4 is held back.'), askHere, heldMsg, h('h3', {}, 'Waiting for approval'), heldList()].filter(Boolean));
       sync();
     } catch (e) { heldPane.replaceChildren(callout('bad', 'This could not be loaded', e.message), btn('Try again', loadHeld)); }
   };
   const saveHeld = async () => {
     const v = heldNow();
-    if (v.on && !q0.ready && !await pauseReady(askHere, heldMsg, 'Set up')) throw new Error('Not saved: new devices need the rule for pausing');
-    showHeld(await post('/api/quarantine', v));
+    if (v.on && !v.nets.length) throw new Error('Choose at least one network');
+    const first = v.on && !q0.ready ? await pauseFirst(askHere, heldMsg, 'Set up') : [];
+    if (!first) throw new Error('Not saved: new devices need the rule for pausing');
+    await queue(...first, ['/api/quarantine', v, v.on ? `On ${plural(v.nets.length, 'network')}` : '']);
+    heldWait = true; wasHeld = heldSig();
   };
+  let heldWait = !!pending('/api/quarantine');
+  const heldChanged = () => { const on = !!pending('/api/quarantine'); if (on !== heldWait) { heldWait = on; if (heldSig() === wasHeld) loadHeld(); } };
 
   // ---------- what others say about an address (AbuseIPDB): takes effect at once ----------
   const repMsg = message(), repBox = h('div', {}), repKey = h('input', { type: 'text', id: 'abuseKey', autocomplete: 'off', spellcheck: 'false', placeholder: 'The key of your account' });
@@ -245,7 +253,7 @@ function page(me, x, rules, first) {
   const loadRep = async () => { try { showRep(await api('/api/reputation')); } catch (e) { repMsg.show(false, e.message); } };
 
   // ---------- the map: a click on an example is saved at once ----------
-  const looks = h('div', { class: 'samples', role: 'group', 'aria-label': 'Blocked countries' }, empty('Loading…')), lookMsg = message();
+  const looks = h('div', { class: 'samples', role: 'group', 'aria-label': 'Blocked countries' }, reading()), lookMsg = message();
   const mapPane = [h('h3', {}, 'Blocked countries'), note('How a country that your firewall blocks looks on the map. Blue has traffic, grey has none. In the examples Spain is allowed, so it has no marks.'), looks, lookMsg, note('Saved right away, for every device you open fwdash on.')];
   const drawLooks = () => { const on = markOf(S.more.prefs); small.map.textContent = MARKS[on][0]; for (const b of looks.children) if (b.dataset.look) b.setAttribute('aria-pressed', b.dataset.look === on); };
   const look = async (k) => {
@@ -259,7 +267,8 @@ function page(me, x, rules, first) {
   loadWorld().then((w) => { looks.replaceChildren(...Object.entries(MARKS).map(([k, [name]]) => h('button', { type: 'button', 'data-look': k, on: { click: () => look(k) } }, mapPiece(w.shapes, k), h('span', {}, icon('ok', 15), name)))); drawLooks(); }).catch((e) => looks.replaceChildren(empty(e.message)));
 
   // ---------- the page: a list of parts, one part at a time, and one Save for all ----------
-  const panes = Object.fromEntries(Object.entries({ send, events, rules: mine, watch: devices, held: heldPane, muted, rep: repPane, map: mapPane }).map(([k, l]) => [k, h('div', { 'data-tab': k }, l)])), small = {}, tabs = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, h('button', { type: 'button', on: { click: () => me.go(k) } }, h('b', {}, t), small[k] = h('small', {}))]));
+  const passP = passPane(), certP = certPane((t) => { small.cert.textContent = t; });
+  const panes = Object.fromEntries(Object.entries({ send, events, rules: mine, watch: devices, held: heldPane, muted, rep: repPane, map: mapPane, pass: passP.el, cert: certP.el }).map(([k, l]) => [k, h('div', { 'data-tab': k }, l)])), small = {}, tabs = Object.fromEntries(Object.entries(TABS).map(([k, t]) => [k, h('button', { type: 'button', on: { click: () => me.go(k) } }, h('b', {}, t), small[k] = h('small', {}))]));
   const what = h('b', {}), saveB = h('button', { type: 'submit', class: 'btn main' }, 'Save'), undo = btn('Undo', () => load(me, tab)), drop = btn('Close without saving', () => { me.dirty = () => false; me.win.close(); }, { hidden: true }), saveMsg = message(), bar = h('div', { class: 'savebar', hidden: true }, what, saveMsg, h('span', { class: 'gap' }), drop, undo, saveB);
   const form = h('form', { class: 'form', novalidate: true, on: { submit: (e) => { e.preventDefault(); save(); }, input: () => sync(), change: () => sync() } }, Object.values(panes), bar);
   const el = (name) => form.elements[name];
@@ -304,8 +313,9 @@ function page(me, x, rules, first) {
         (await api('/api/rules/custom')).forEach((q, i) => { const f = rows.children[i]?.querySelector('[name=id]'); if (f) f.value = q.id; }); // a new rule gets its number
         wasRules = nowRules();
       }
-      if (heldSig() !== wasHeld) { at = 'held'; await saveHeld(); }
-      said(true, 'Saved'); sync();
+      const waits = heldSig() !== wasHeld;
+      if (waits) { at = 'held'; await saveHeld(); }
+      said(true, waits ? 'Added to the pending changes' : 'Saved'); sync();
       return true;
     } catch (e) { me.go(at); sync(); said(false, e.message); return false; } finally { saveB.disabled = false; }
   }
@@ -318,9 +328,63 @@ function page(me, x, rules, first) {
     me.win.body.scrollTop = 0;
   };
   was = now(); wasRules = nowRules();
-  drawWatched(); drawMuted(); drawLooks(); sync(); loadHeld(); loadRep();
+  small.pass.textContent = 'Set';
+  drawWatched(); drawMuted(); drawLooks(); sync(); loadHeld(); loadRep(); certP.load();
   me.go(TABS[first] ? first : using().length ? 'events' : 'send');
   live(form, ['watch', 'devices', 'muted', 'held'], () => { drawWatched(); drawMuted(); sync(); }, { always: true });
   live(looks, ['prefs'], drawLooks, { always: true });
-  return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs)), form)];
+  live(form, ['changes'], heldChanged, { always: true });
+  return [h('div', { class: 'set' }, h('nav', { 'aria-label': 'Parts of the settings' }, Object.values(tabs)), form), passP.form, certP.form];
+}
+
+// ---------- the password and the certificate: each has a form of its own, outside the big one ----------
+// inputs name their form, as a form cannot stand inside another
+const own = (id, send) => h('form', { id, novalidate: true, on: { submit: async (e) => { e.preventDefault(); const b = e.submitter; if (b) { b.disabled = true; b.classList.add('busy'); } await send(); if (b) { b.disabled = false; b.classList.remove('busy'); } } } });
+const COMMAND = 'docker exec -it fwdash /fwdash password';
+function passPane() {
+  const msg = message(), f = (name, label, auto) => h('label', { class: 'pwl' }, label, h('input', { type: 'password', name, form: 'pwform', autocomplete: auto, maxlength: 200 }));
+  const all = [f('old', 'Password now', 'current-password'), f('new', 'New password, at least 8 characters', 'new-password'), f('again', 'New password once more', 'new-password')], [now, next, again] = all.map((l) => l.querySelector('input'));
+  const form = own('pwform', async () => {
+    const bad = !now.value ? ['Type your password', now] : [...next.value].length < 8 ? ['Use at least 8 characters', next] : next.value !== again.value ? ['The two new ones are not the same', again] : null;
+    if (bad) { msg.show(false, bad[0]); bad[1].focus(); return; }
+    try { await post('/api/auth/password', { password: now.value, new: next.value }); reconnect(); now.value = next.value = again.value = ''; msg.show(true, 'Changed. Your other devices have to sign in again.'); } catch (e) { msg.show(false, e.message); now.select(); }
+  });
+  const copy = btn('Copy', async () => {
+    try { await navigator.clipboard.writeText(COMMAND); copy.lastChild.textContent = 'Copied'; } catch { document.getSelection().selectAllChildren(code); }
+  }), code = h('code', {}, COMMAND);
+  const out = btn('Sign out', async () => { try { await post('/api/auth/logout', {}); location.reload(); } catch (e) { msg.show(false, e.message); } });
+  return { form, el: [h('h3', {}, 'Password'), note('You sign in with it, and you confirm changes on OPNsense with it.'), h('input', { type: 'text', name: 'username', form: 'pwform', autocomplete: 'username', value: 'fwdash', hidden: true }), all,
+    h('div', { class: 'acts2' }, h('button', { type: 'submit', form: 'pwform', class: 'btn main' }, 'Change password'), out), msg,
+    h('div', { class: 'hint' }, h('b', {}, 'Forgot it? Run this on your Docker server:'), h('div', { class: 'inline' }, code, copy), note('It asks for a new password and signs out every device. You can also use it to change the password.'))] };
+}
+const b64 = async (file) => { let t = ''; for (const x of new Uint8Array(await file.arrayBuffer())) t += String.fromCharCode(x); return btoa(t); };
+function certPane(tell) {
+  const box = h('div', {}, reading()), msg = message(), pw = h('input', { type: 'password', name: 'certpw', form: 'certform', autocomplete: 'off', maxlength: 200 });
+  const pick = (label, accept) => {
+    const name = h('span', {}, 'none'), i = h('input', { type: 'file', form: 'certform', accept, class: 'pickf', on: { change: () => { name.textContent = i.files[0]?.name || 'none'; } } });
+    return { i, el: h('div', { class: 'pwl' }, h('span', {}, label), h('label', { class: 'inline pickl' }, i, h('span', { class: 'btn' }, 'Choose a file'), name)), clear: () => { i.value = ''; name.textContent = 'none'; } };
+  };
+  const cert = pick('Certificate: .pfx, .p12 or .pem', '.pfx,.p12,.pem,.crt,.cer'), key = pick('Private key, if it is a file of its own', '.key,.pem');
+  const send = async (body, done) => { try { show(await post('/api/cert', body)); msg.show(true, done); } catch (e) { msg.show(false, cap(e.message)); } };
+  const form = own('certform', async () => {
+    const [c, k] = [cert.i.files[0], key.i.files[0]];
+    if (!c) { msg.show(false, 'Choose the file of the certificate first'); cert.i.focus(); return; }
+    if (c.size + (k?.size || 0) > 500e3) { msg.show(false, 'This file is too large for a certificate'); return; }
+    let body;
+    try { body = { cert: await b64(c), key: k ? await b64(k) : '', password: pw.value }; } catch (e) { msg.show(false, e.message); return; }
+    await send(body, 'fwdash uses it now. Reload the page to see it in your browser.');
+  });
+  const fields = [cert.el, key.el, h('label', { class: 'pwl' }, 'Password of the file, if it has one', pw), h('div', { class: 'acts2' }, h('button', { type: 'submit', form: 'certform', class: 'btn main' }, 'Check and use')), note('fwdash checks it first. If something is wrong, the certificate in use stays.')];
+  function show(c) {
+    tell({ off: 'https is off', self: 'Self-signed', own: 'Your own', file: 'Your own' }[c.kind]);
+    if (c.kind === 'off') { box.replaceChildren(h('h3', {}, 'Certificate for https'), state('warn', 'https is off'), note('TLS_DISABLE is set in your docker-compose.yml. Take that line out to use https.')); return; }
+    const mine = c.kind !== 'self', more = h('div', { hidden: mine }, fields);
+    cert.clear(); key.clear(); pw.value = '';
+    box.replaceChildren(h('h3', {}, 'Certificate for https'), c.until < Date.now() ? state('bad', 'This certificate has expired') : state('ok', mine ? 'Your own' : 'Self-signed, made by fwdash'),
+      kv([['For', c.names.join(', ')], mine ? ['From', c.from] : null, ['Valid until', new Date(c.until).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })], c.kind === 'file' ? ['File', c.file] : null]),
+      note(!mine ? 'The connection is encrypted, but browsers warn because they do not know this certificate.' : c.fits ? 'You get a notification before it expires.' : `It is not made for ${c.host}, so your browser warns at this address. You get a notification before it expires.`),
+      ...(mine ? [h('div', { class: 'acts2' }, btn('Replace it', (e) => { more.hidden = false; e.currentTarget.hidden = true; cert.i.focus(); }), sure('Go back to self-signed', 'Browsers will warn again.', 'Go back', () => send({ self: true }, 'fwdash uses its self-signed certificate now.')))] : [h('h3', {}, 'Use your own')]), more);
+  }
+  const load = async () => { try { show(await api('/api/cert')); } catch (e) { box.replaceChildren(callout('bad', 'This could not be loaded', e.message), btn('Try again', load)); } };
+  return { form, el: [box, msg], load };
 }

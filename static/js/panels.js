@@ -22,7 +22,7 @@ let n = 0;
 export function build(id, extra, page) {
   const kind = kindOf(id), p = PANELS[kind], o = options(p, page, id), body = h('div', { class: 'p-body' }), title = 'p' + ++n, span = p.period ? h('span', { class: 'span' }) : null;
   const full = () => openFull(kind, { ...(o.view.own ? { range: isLive(o.view) ? '15m' : o.view.range } : null), ...body.full?.(), card: o });
-  const el = h('section', { class: 'panel', 'data-id': id, 'data-size': o.get('size') === 'm' ? null : o.get('size'), 'data-tint': o.get('tint') || null, 'aria-labelledby': title }, h('header', { class: 'p-head' }, h('h2', { id: title }, o.title), span, h('span', { class: 'gap' }), extra, h('button', { type: 'button', class: 'iconb exp', 'aria-label': 'Open ' + o.title + ' full screen', title: 'Full screen' + (p.full ? ', more detail and export' : ''), on: { click: full } }, icon('full', 18))), body);
+  const el = h('section', { class: 'panel', 'data-id': id, 'data-size': o.get('size') === 'm' ? null : o.get('size'), 'data-tint': o.get('tint') || null, 'data-period': p.period && !o.view.own ? '' : null, 'aria-labelledby': title }, h('header', { class: 'p-head' }, h('h2', { id: title }, o.title), span, h('span', { class: 'gap' }), extra, h('button', { type: 'button', class: 'iconb exp', 'aria-label': 'Open ' + o.title + ' full screen', title: 'Full screen' + (p.full ? ', more detail and export' : ''), on: { click: full } }, icon('full', 18))), body);
   if (span) live(span, ['range'], () => { span.textContent = isLive(o.view) && typeof p.period === 'string' ? p.period : rangeText(o.view); }, { always: true });
   p.build(body, o);
   el.card = o;

@@ -124,6 +124,15 @@ func (a *App) blockAddr(ctx context.Context, ip net.IP, remove, setup bool) (blo
 	if err != nil {
 		return no, err
 	}
+	if setup && !remove { // the alias was made last time, but was its rule?
+		ok, err := a.hasBlockRule(ctx)
+		if err == nil && !ok {
+			err = a.addBlockRule(ctx)
+		}
+		if err != nil {
+			return no, err
+		}
+	}
 	list, err := a.blocklist(ctx)
 	if err != nil {
 		return no, err
@@ -182,7 +191,30 @@ func (a *App) setupBlocklist(ctx context.Context, first string) error {
 	if err := a.opn.Post(ctx, "/api/firewall/alias/reconfigure", nil, nil); err != nil {
 		return fmt.Errorf("alias saved, but applying failed: %w", err)
 	}
-	res.Result = ""
+	return a.addBlockRule(ctx)
+}
+
+// hasBlockRule: any rule with the alias counts, as you may have made your own.
+func (a *App) hasBlockRule(ctx context.Context) (bool, error) {
+	var r struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	if err := a.opn.Get(ctx, "/api/firewall/filter/search_rule", &r); err != nil {
+		return false, err
+	}
+	for _, x := range r.Rows {
+		if x["source_net"] == blocklistAlias || x["destination_net"] == blocklistAlias || x["description"] == blockRuleDesc {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (a *App) addBlockRule(ctx context.Context) error {
+	var res struct {
+		Result      string         `json:"result"`
+		Validations map[string]any `json:"validations"`
+	}
 	rule := map[string]any{"rule": map[string]any{
 		"enabled": "1", "sequence": "1", "action": "block", "quick": "1",
 		"interface": "wan", "direction": "in", "ipprotocol": "inet46", "protocol": "any",
